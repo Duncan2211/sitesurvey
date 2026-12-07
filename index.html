@@ -1,851 +1,1238 @@
 <!DOCTYPE html>
-<html lang="nl">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>LocatieSchouw — Interactieve Plattegrond & Foto-inspectie</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>SiteSurvey – Interactive Floorplan &amp; Photo Overview</title>
 
-  <!-- Google Fonts: Inter -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-          },
-          colors: {
-            brand: {
-              50: '#eff6ff',
-              100: '#dbeafe',
-              500: '#3b82f6',
-              600: '#2563eb',
-              700: '#1d4ed8',
-              900: '#1e3a8a',
-            }
-          }
-        }
-      }
-    };
-  </script>
-
-  <!-- Lucide Icons CDN -->
-  <script src="https://unpkg.com/lucide@latest"></script>
-
-  <!-- PDF.js CDN (voor haarscherpe rendering van bouwtekeningen) -->
+  <!-- External libraries for PDF rendering, ZIP storage, and PDF reporting (with safe fallbacks) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <style>
+    /* Fully self-contained CSS so styling always works, even offline or on iOS without CDN */
+    :root {
+      --bg-app: #090e1a;
+      --bg-panel: #111827;
+      --bg-card: #1e293b;
+      --bg-input: #0b1120;
+      --border-subtle: #283548;
+      --border-strong: #3b4d68;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --accent-blue: #2563eb;
+      --accent-blue-hover: #1d4ed8;
+      --accent-emerald: #059669;
+      --accent-amber: #d97706;
+      --accent-red: #dc2626;
+      --radius-sm: 10px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --shadow-lg: 0 20px 35px -10px rgba(0, 0, 0, 0.65);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.45;
+      overscroll-behavior: none;
+    }
+
+    button, input, textarea {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: none;
+    }
+
+    button:active {
+      transform: scale(0.98);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Main layout */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    /* Topbar */
+    .topbar {
+      background-color: var(--bg-panel);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      z-index: 30;
+      flex-shrink: 0;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb, #1d4ed8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+    }
+
+    .brand-title-wrap {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .project-title-input {
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text-main);
+      width: 100%;
+      padding: 2px 6px;
+      margin-left: -6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .project-title-input:focus {
+      outline: none;
+      background: var(--bg-input);
+      border-color: var(--accent-blue);
+    }
+
+    .stats-subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* General buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 42px;
+      padding: 0 14px;
+      border-radius: var(--radius-md);
+      font-size: 13.5px;
+      font-weight: 600;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background-color: var(--accent-blue);
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+    }
+
+    .btn-primary:hover {
+      background-color: var(--accent-blue-hover);
+    }
+
+    .btn-secondary {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-main);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--border-strong);
+      background-color: #263349;
+    }
+
+    .btn-emerald {
+      background-color: var(--accent-emerald);
+      color: #ffffff;
+    }
+
+    .btn-danger {
+      background-color: rgba(220, 38, 38, 0.15);
+      border: 1px solid rgba(220, 38, 38, 0.4);
+      color: #fca5a5;
+    }
+
+    .btn-icon {
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      border-radius: 12px;
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Sheets / Floors bar */
+    .sheets-bar {
+      background-color: #0d1424;
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      flex-shrink: 0;
+      scrollbar-width: none;
+    }
+
+    .sheets-bar::-webkit-scrollbar {
+      display: none;
+    }
+
+    .sheet-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .sheet-tab.active {
+      background-color: rgba(37, 99, 235, 0.18);
+      border-color: var(--accent-blue);
+      color: #ffffff;
+    }
+
+    .sheet-tab-badge {
+      background-color: rgba(15, 23, 42, 0.8);
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .sheet-tab.active .sheet-tab-badge {
+      background-color: var(--accent-blue);
+      color: #ffffff;
+    }
+
+    .sheet-tab-close {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      color: var(--text-muted);
+      font-size: 14px;
+      margin-left: 2px;
+    }
+
+    .sheet-tab-close:hover {
+      background-color: rgba(239, 68, 68, 0.25);
+      color: #fca5a5;
+    }
+
+    .add-sheet-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px dashed var(--border-strong);
+      color: #93c5fd;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Viewer / Canvas area */
+    .viewport-area {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      overflow: hidden;
+      background-color: #060a12;
+      background-image: radial-gradient(#1e293b 1px, transparent 1px);
+      background-size: 20px 20px;
+      touch-action: none;
+      user-select: none;
+    }
+
+    .map-stage {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+
+    .map-image {
+      display: block;
+      max-width: none;
+      border-radius: 6px;
+      box-shadow: 0 25px 50px rgba(0, 0, 0, 0.75);
+      pointer-events: none;
+    }
+
+    .pins-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    /* Pin markers on floorplan */
+    .map-pin-marker {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      z-index: 10;
+      transition: transform 0.12s ease;
+    }
+
+    .map-pin-marker.selected {
+      z-index: 25;
+    }
+
+    .pin-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      min-width: 34px;
+      max-width: 185px;
+      padding: 0 11px;
+      border-radius: 999px;
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      border: 2px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+    }
+
+    .pin-circle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 800;
+      border: 2px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+      position: relative;
+    }
+
+    .map-pin-marker.selected .pin-pill,
+    .map-pin-marker.selected .pin-circle {
+      border-color: #ffffff;
+      box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.35), 0 10px 24px rgba(0, 0, 0, 0.7);
+    }
+
+    .pin-label-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .pin-photo-count {
+      background-color: #090e1a;
+      color: #ffffff;
+      border: 1px solid #475569;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .pin-circle .pin-photo-count {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+    }
+
+    .pin-pointer {
+      width: 0;
+      height: 0;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top-width: 8px;
+      border-top-style: solid;
+      margin-top: -1px;
+    }
+
+    /* Empty welcome screen */
+    .empty-state {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 15;
+    }
+
+    .empty-card {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 24px;
+      padding: 28px 22px;
+      max-width: 440px;
+      width: 100%;
+      text-align: center;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .empty-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 20px;
+      background-color: rgba(37, 99, 235, 0.15);
+      border: 1px solid rgba(37, 99, 235, 0.35);
+      color: #60a5fa;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 16px;
+    }
+
+    .empty-card h2 {
+      font-size: 20px;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+
+    .empty-card p {
+      font-size: 14px;
+      color: var(--text-muted);
+      margin-bottom: 22px;
+    }
+
+    .empty-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Mode banner at top of map */
+    .mode-banner {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background-color: rgba(15, 23, 42, 0.94);
+      border: 1px solid var(--accent-blue);
+      color: #ffffff;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      z-index: 28;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6);
+      max-width: calc(100% - 24px);
+    }
+
+    .mode-banner button {
+      background-color: rgba(255, 255, 255, 0.15);
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    /* Zoom buttons in top-right of viewport */
+    .zoom-controls {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 22;
+    }
+
+    .zoom-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background-color: rgba(17, 24, 39, 0.92);
+      border: 1px solid var(--border-subtle);
+      color: #ffffff;
+      font-size: 18px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+    }
+
+    /* Bottom action bar */
+    .bottom-bar {
+      background-color: var(--bg-panel);
+      border-top: 1px solid var(--border-subtle);
+      padding: 10px 14px calc(env(safe-area-inset-bottom, 0px) + 10px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      z-index: 30;
+      flex-shrink: 0;
+    }
+
+    .bottom-bar .btn-primary {
+      flex: 1;
+      height: 46px;
+      font-size: 15px;
+    }
+
+    /* Collapsible Pin Detail Drawer (Bottom Sheet) */
+    .pin-drawer {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      max-height: 82dvh;
+      background-color: var(--bg-panel);
+      border-top: 1px solid var(--border-strong);
+      border-top-left-radius: 24px;
+      border-top-right-radius: 24px;
+      box-shadow: 0 -15px 40px rgba(0, 0, 0, 0.75);
+      z-index: 45;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    @media (min-width: 768px) {
+      .pin-drawer {
+        left: auto;
+        right: 18px;
+        bottom: 18px;
+        width: 420px;
+        max-height: calc(100dvh - 130px);
+        border-radius: 22px;
+        border: 1px solid var(--border-strong);
+      }
+    }
+
+    .drawer-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .drawer-title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .drawer-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .drawer-body {
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+    }
+
+    .field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .text-input, .textarea-input {
+      width: 100%;
+      background-color: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 11px 13px;
+      font-size: 15px;
+      color: var(--text-main);
+    }
+
+    .text-input:focus, .textarea-input:focus {
+      outline: none;
+      border-color: var(--accent-blue);
+    }
+
+    .textarea-input {
+      min-height: 78px;
+      resize: vertical;
+    }
+
+    /* Label-mode switch */
+    .label-mode-row {
+      margin-top: 8px;
+      background-color: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .label-mode-buttons {
+      display: flex;
+      gap: 4px;
+    }
+
+    .label-mode-btn {
+      padding: 5px 9px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background-color: var(--bg-card);
+      color: var(--text-muted);
+    }
+
+    .label-mode-btn.active {
+      background-color: var(--accent-blue);
+      color: #ffffff;
+    }
+
+    /* Color picker */
+    .color-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .color-dot {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      transition: transform 0.12s ease;
+    }
+
+    .color-dot.active {
+      border-color: #ffffff;
+      transform: scale(1.14);
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25);
+    }
+
+    /* Photo buttons & grid */
+    .photo-actions-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .photo-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .photo-thumb-card {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      border-radius: 12px;
+      overflow: hidden;
+      background-color: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .photo-thumb-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .photo-delete-btn {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background-color: rgba(15, 23, 42, 0.85);
+      color: #fca5a5;
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .drawer-footer-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    /* Modals (Pin list, Export/Save, Confirmation, Lightbox) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background-color: rgba(3, 7, 18, 0.8);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 60;
+    }
+
+    .modal-card {
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      border-radius: 22px;
+      width: 100%;
+      max-width: 460px;
+      max-height: 85dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .modal-header {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .modal-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .pin-list-item {
+      width: 100%;
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      text-align: left;
+    }
+
+    .pin-list-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .pin-list-badge {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* Lightbox */
+    .lightbox-overlay {
+      position: fixed;
+      inset: 0;
+      background-color: rgba(0, 0, 0, 0.94);
+      z-index: 80;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .lightbox-top {
+      padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #ffffff;
+    }
+
+    .lightbox-img-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      overflow: hidden;
+    }
+
+    .lightbox-img-wrap img {
+      max-width: 100%;
+      max-height: 100%;
+      border-radius: 10px;
+      object-fit: contain;
+    }
+
+    /* Toast notification */
+    .toast {
+      position: fixed;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%);
+      background-color: #1e293b;
+      border: 1px solid #475569;
+      color: #ffffff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+      z-index: 90;
+      pointer-events: none;
+      max-width: calc(100% - 32px);
+      text-align: center;
+    }
+
+    /* Loading spinner overlay */
+    .loading-overlay {
+      position: fixed;
+      inset: 0;
+      background-color: rgba(9, 14, 26, 0.85);
+      z-index: 95;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 4px solid rgba(255, 255, 255, 0.18);
+      border-top-color: #3b82f6;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top bar -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
+            <circle cx="12" cy="10" r="3"/>
+          </svg>
+        </div>
+        <div class="brand-title-wrap">
+          <input id="projectTitleInput" class="project-title-input" type="text" value="New Site Survey" aria-label="Project Name" />
+          <div id="statsSummary" class="stats-subtitle">0 sheets · 0 pins · 0 photos</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnOpenExportModal" type="button" class="btn btn-secondary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>Save / PDF</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Tabs for floors / floorplans -->
+    <nav class="sheets-bar" aria-label="Floorplans and levels">
+      <div id="sheetsTabsContainer" style="display:flex; align-items:center; gap:8px;"></div>
+      <button id="btnAddSheet" type="button" class="add-sheet-btn">
+        <span>+ Floorplan (PDF / Photo)</span>
+      </button>
+    </nav>
+
+    <!-- Interactive floorplan viewer -->
+    <main id="viewportArea" class="viewport-area">
+      <!-- Mode banner -->
+      <div id="modeBanner" class="mode-banner hidden">
+        <span id="modeBannerText">Tap on the floorplan to place a pin</span>
+        <button id="btnCancelMode" type="button">Cancel</button>
+      </div>
+
+      <!-- Zoom controls -->
+      <div id="zoomControls" class="zoom-controls hidden">
+        <button id="btnZoomIn" type="button" class="zoom-btn" aria-label="Zoom in">+</button>
+        <button id="btnZoomOut" type="button" class="zoom-btn" aria-label="Zoom out">−</button>
+        <button id="btnZoomReset" type="button" class="zoom-btn" aria-label="Fit to screen" style="font-size:13px;">Fit</button>
+      </div>
+
+      <!-- Map + pins container -->
+      <div id="mapStage" class="map-stage hidden">
+        <img id="mapImage" class="map-image" alt="Floorplan" />
+        <div id="pinsLayer" class="pins-layer"></div>
+      </div>
+
+      <!-- Empty start screen when no floorplan is loaded yet -->
+      <div id="emptyState" class="empty-state">
+        <div class="empty-card">
+          <div class="empty-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/>
+              <line x1="9" y1="3" x2="9" y2="18"/>
+              <line x1="15" y1="6" x2="15" y2="21"/>
+            </svg>
+          </div>
+          <h2>Start your site survey</h2>
+          <p>Open a floorplan (multi-page PDF, JPG, or PNG) and attach photos and notes directly to specific locations.</p>
+          <div class="empty-actions">
+            <button id="btnEmptyUpload" type="button" class="btn btn-primary" style="height:48px; font-size:15px;">
+              Choose Floorplan (PDF / Photo)
+            </button>
+            <button id="btnLoadDemo" type="button" class="btn btn-secondary">
+              Load interactive demo floorplan
+            </button>
+            <button id="btnEmptyImportZip" type="button" class="btn btn-secondary">
+              Open existing project (.zip)
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom action bar -->
+    <footer id="bottomBar" class="bottom-bar hidden">
+      <button id="btnPlacePinMode" type="button" class="btn btn-primary">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
+          <circle cx="12" cy="10" r="3"/>
+        </svg>
+        <span>Place Pin</span>
+      </button>
+      <button id="btnOpenPinList" type="button" class="btn btn-secondary">
+        <span>Overview (<span id="pinListCount">0</span>)</span>
+      </button>
+    </footer>
+  </div>
+
+  <!-- Collapsible Pin Detail Drawer -->
+  <aside id="pinDetailDrawer" class="pin-drawer hidden" aria-label="Pin details">
+    <div class="drawer-header">
+      <div class="drawer-title-group">
+        <div id="drawerPinBadge" class="drawer-badge" style="background:#2563eb;">1</div>
+        <div style="min-width:0;">
+          <div id="drawerPinHeaderTitle" style="font-weight:800; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Point #1</div>
+          <div id="pinCoordsLabel" style="font-size:11.5px; color:var(--text-muted);">#1 · X 50% · Y 50%</div>
+        </div>
+      </div>
+      <button id="btnCloseDrawer" type="button" class="btn-icon" aria-label="Collapse">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- Pin name -->
+      <div>
+        <label for="pinTitleInput" class="field-label">Pin / Room Name</label>
+        <input id="pinTitleInput" class="text-input" type="text" placeholder="e.g. Meter Closet, Server Rack, Room 1.02..." />
+
+        <div class="label-mode-row">
+          <span style="font-size:12px; color:var(--text-muted); font-weight:600;">Show on map:</span>
+          <div class="label-mode-buttons">
+            <button type="button" class="label-mode-btn" data-label-mode="name">Name</button>
+            <button type="button" class="label-mode-btn" data-label-mode="both">Name + #</button>
+            <button type="button" class="label-mode-btn" data-label-mode="number">Only #</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Color marker -->
+      <div>
+        <span class="field-label">Color Marker</span>
+        <div id="colorPickerRow" class="color-row"></div>
+      </div>
+
+      <!-- Take or choose photos -->
+      <div>
+        <span class="field-label">Photos for this pin (<span id="drawerPhotoCount">0</span>)</span>
+        <div class="photo-actions-grid">
+          <button id="btnTakePhoto" type="button" class="btn btn-primary">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+              <circle cx="12" cy="13" r="3"/>
+            </svg>
+            <span>Take Photo</span>
+          </button>
+          <button id="btnChoosePhotos" type="button" class="btn btn-secondary">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+            <span>Library</span>
+          </button>
+        </div>
+        <div id="pinPhotosGrid" class="photo-grid"></div>
+      </div>
+
+      <!-- Notes -->
+      <div>
+        <label for="pinNotesInput" class="field-label">Notes / Findings</label>
+        <textarea id="pinNotesInput" class="textarea-input" placeholder="e.g. Power outlet available, extra Cat6 cable needed..."></textarea>
+      </div>
+
+      <!-- Move and delete -->
+      <div class="drawer-footer-actions">
+        <button id="btnMovePin" type="button" class="btn btn-secondary">Move Pin</button>
+        <button id="btnDeletePin" type="button" class="btn btn-danger">Delete</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Modal: Overview of all pins on this sheet -->
+  <div id="pinListModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 style="font-size:17px; font-weight:800;">Pins on this sheet</h3>
+        <button id="btnClosePinList" type="button" class="btn-icon" aria-label="Close">✕</button>
+      </div>
+      <div id="pinListContainer" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Export & Save -->
+  <div id="exportModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 style="font-size:17px; font-weight:800;">Save, Share &amp; Export</h3>
+        <button id="btnCloseExportModal" type="button" class="btn-icon" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <button id="btnExportPdf" type="button" class="btn btn-primary" style="width:100%; height:48px;">
+          Export PDF Report (Floorplan + Photos)
+        </button>
+        <p style="font-size:12.5px; color:var(--text-muted); margin-top:-4px;">
+          Generates a complete overview with numbered/named pins on every floorplan and all detail photos underneath.
+        </p>
+
+        <hr style="border:none; border-top:1px solid var(--border-subtle); margin:4px 0;" />
+
+        <button id="btnExportZip" type="button" class="btn btn-emerald" style="width:100%; height:46px;">
+          Save project as .ZIP (Backup / Share)
+        </button>
+        <button id="btnImportZip" type="button" class="btn btn-secondary" style="width:100%; height:46px;">
+          Open project from .ZIP
+        </button>
+
+        <hr style="border:none; border-top:1px solid var(--border-subtle); margin:4px 0;" />
+
+        <button id="btnResetProject" type="button" class="btn btn-danger" style="width:100%;">
+          Start new empty project
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Confirmation (replaces confirm()) -->
+  <div id="confirmModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:380px;">
+      <div class="modal-header">
+        <h3 id="confirmTitle" style="font-size:16px; font-weight:800;">Confirm</h3>
+      </div>
+      <div class="modal-body">
+        <p id="confirmMessage" style="font-size:14px; color:var(--text-muted);"></p>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px;">
+          <button id="btnConfirmCancel" type="button" class="btn btn-secondary">Cancel</button>
+          <button id="btnConfirmOk" type="button" class="btn btn-danger">Continue</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox for enlarged photo -->
+  <div id="photoLightbox" class="lightbox-overlay hidden">
+    <div class="lightbox-top">
+      <span id="lightboxCaption" style="font-weight:700; font-size:14px;">Photo</span>
+      <div style="display:flex; gap:8px;">
+        <button id="btnDownloadSinglePhoto" type="button" class="btn btn-secondary" style="min-height:36px; padding:0 12px;">Save photo</button>
+        <button id="btnCloseLightbox" type="button" class="btn-icon" aria-label="Close">✕</button>
+      </div>
+    </div>
+    <div class="lightbox-img-wrap">
+      <img id="lightboxImage" alt="Enlarged photo" />
+    </div>
+  </div>
+
+  <!-- Hidden file inputs -->
+  <input id="sheetFileInput" type="file" accept=".pdf,image/*" multiple class="hidden" />
+  <input id="cameraPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
+  <input id="libraryPhotoInput" type="file" accept="image/*" multiple class="hidden" />
+  <input id="zipFileInput" type="file" accept=".zip,application/zip" class="hidden" />
+
+  <!-- Toast & Loading screen -->
+  <div id="toast" class="toast hidden"></div>
+  <div id="loadingOverlay" class="loading-overlay hidden">
+    <div class="spinner"></div>
+    <div id="loadingText">Processing...</div>
+  </div>
+
   <script>
+    // Configure PDF.js worker if available
     if (window.pdfjsLib) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
         'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     }
-  </script>
 
-  <!-- JSZip CDN (voor opslaan en inladen van .zip projectbestanden) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-
-  <!-- jsPDF CDN (voor client-side PDF-rapportage zonder internet) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-
-  <style>
-    /* Voorkom ongewenste pull-to-refresh en browser-zoom op iOS/Chrome tijdens slepen over plattegrond */
-    html, body {
-      overscroll-behavior: none;
-      touch-action: manipulation;
-      -webkit-tap-highlight-color: transparent;
-      user-select: none;
-    }
-
-    /* Sta tekstselectie wel toe in invoervelden */
-    input, textarea {
-      user-select: text;
-      -webkit-user-select: text;
-    }
-
-    /* Verberg scrollbars voor horizontale tabbalk maar behoud scrollbaarheid */
-    .no-scrollbar::-webkit-scrollbar {
-      display: none;
-    }
-    .no-scrollbar {
-      -ms-overflow-style: none;
-      scrollbar-width: none;
-    }
-
-    /* Subtiel ruitjespatroon als achtergrond van het tekenveld */
-    .blueprint-bg {
-      background-color: #0f172a;
-      background-image:
-        linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-      background-size: 24px 24px;
-    }
-
-    /* Animatie voor actieve pin */
-    @keyframes pulseRing {
-      0% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.9; }
-      70% { transform: translate(-50%, -50%) scale(1.65); opacity: 0; }
-      100% { transform: translate(-50%, -50%) scale(1.65); opacity: 0; }
-    }
-    .pin-pulse::before {
-      content: '';
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      width: 100%;
-      height: 100%;
-      border-radius: 9999px;
-      background-color: currentColor;
-      animation: pulseRing 1.6s infinite cubic-bezier(0.24, 0, 0.38, 1);
-      z-index: -1;
-    }
-  </style>
-</head>
-<body class="bg-slate-900 text-slate-100 h-[100dvh] w-screen overflow-hidden flex flex-col font-sans">
-
-  <!-- ==================== BOVENSTE NAVIGATIEBALK ==================== -->
-  <header class="bg-slate-950 border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2 z-30 shrink-0">
-    <div class="flex items-center gap-2 min-w-0 flex-1">
-      <div class="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center shrink-0 shadow-md shadow-blue-900/40">
-        <i data-lucide="map-pin" class="w-5 h-5 text-white"></i>
-      </div>
-      <div class="min-w-0 flex-1">
-        <input
-          id="projectTitleInput"
-          type="text"
-          value="Nieuwe Locatieschouw"
-          aria-label="Projectnaam"
-          class="bg-transparent text-white font-bold text-sm sm:text-base truncate w-full focus:outline-none focus:bg-slate-900 focus:ring-1 focus:ring-blue-500 rounded px-1.5 py-0.5 transition"
-          placeholder="Naam van werklocatie..."
-        />
-        <div class="flex items-center gap-2 px-1.5 text-[11px] text-slate-400">
-          <span id="saveStatusBadge" class="flex items-center gap-1 text-emerald-400">
-            <i data-lucide="check-circle-2" class="w-3 h-3"></i> Offline opgeslagen
-          </span>
-          <span>•</span>
-          <span id="statsSummary">0 bladen · 0 pins</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Actieknoppen rechtsboven -->
-    <div class="flex items-center gap-1.5 shrink-0">
-      <!-- Bestanden toevoegen -->
-      <button
-        id="btnAddFloorplanHeader"
-        type="button"
-        title="Plattegrond (PDF/Foto) toevoegen"
-        class="h-11 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-100 text-xs sm:text-sm font-medium flex items-center gap-1.5 border border-slate-700 transition"
-      >
-        <i data-lucide="file-plus-2" class="w-4 h-4 text-blue-400"></i>
-        <span class="hidden sm:inline">+ Plattegrond</span>
-      </button>
-
-      <!-- Project Menu (Opslaan ZIP, Laden ZIP, Exporteer PDF, Nieuw) -->
-      <button
-        id="btnOpenMenu"
-        type="button"
-        class="h-11 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-lg shadow-blue-950/50 transition"
-      >
-        <i data-lucide="folder-kanban" class="w-4 h-4"></i>
-        <span>Opslaan / PDF</span>
-      </button>
-    </div>
-  </header>
-
-  <!-- ==================== BLADEN / VERDIEPINGEN TABBALK ==================== -->
-  <div id="sheetsBar" class="hidden bg-slate-900/95 border-b border-slate-800 px-2 py-1.5 flex items-center gap-1.5 z-20 shrink-0">
-    <div id="sheetsTabsContainer" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 py-0.5">
-      <!-- Tabs worden dynamisch gerenderd -->
-    </div>
-    <button
-      id="btnSheetOptions"
-      type="button"
-      title="Huidig blad hernoemen of verwijderen"
-      class="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center shrink-0 border border-slate-700"
-    >
-      <i data-lucide="more-vertical" class="w-4 h-4"></i>
-    </button>
-  </div>
-
-  <!-- ==================== STATUS BANNER VOOR PIN PLAATSEN / VERPLAATSEN ==================== -->
-  <div
-    id="modeBanner"
-    class="hidden bg-amber-500 text-slate-950 px-4 py-2.5 flex items-center justify-between gap-3 z-20 shadow-md shrink-0"
-  >
-    <div class="flex items-center gap-2 text-xs sm:text-sm font-bold">
-      <i data-lucide="crosshair" class="w-5 h-5 shrink-0 animate-pulse"></i>
-      <span id="modeBannerText">Tik op de plattegrond om een nieuwe pin te plaatsen</span>
-    </div>
-    <button
-      id="btnCancelMode"
-      type="button"
-      class="px-3 py-1.5 rounded-lg bg-slate-950 text-white text-xs font-semibold shrink-0 active:scale-95 transition"
-    >
-      Annuleren
-    </button>
-  </div>
-
-  <!-- ==================== HOOFD VIEWPORT (PLATTEGROND CANVAS OF START SCHERM) ==================== -->
-  <main id="viewportContainer" class="relative flex-1 w-full overflow-hidden blueprint-bg">
-
-    <!-- LEGE START-WEERGAVE (ALS ER NOG GEEN PLATTEGROND IS) -->
-    <div id="emptyStateView" class="absolute inset-0 flex flex-col items-center justify-center p-5 text-center z-10 overflow-y-auto">
-      <div class="max-w-md w-full bg-slate-900/90 backdrop-blur border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl">
-        <div class="w-16 h-16 rounded-2xl bg-blue-600/20 border border-blue-500/30 text-blue-400 flex items-center justify-center mx-auto mb-4">
-          <i data-lucide="compass" class="w-8 h-8"></i>
-        </div>
-        <h1 class="text-xl sm:text-2xl font-extrabold text-white mb-2">Start je locatieschouw</h1>
-        <p class="text-sm text-slate-400 mb-6 leading-relaxed">
-          Open één of meerdere plattegronden (PDF met meerdere pagina's, JPG of PNG). Tik op de tekening om foto's en notities vast te leggen — volledig offline.
-        </p>
-
-        <div class="space-y-3">
-          <button
-            id="btnStartUpload"
-            type="button"
-            class="w-full h-12 rounded-2xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-900/40 transition"
-          >
-            <i data-lucide="upload" class="w-5 h-5"></i>
-            <span>Plattegrond(en) openen (PDF / Foto)</span>
-          </button>
-
-          <button
-            id="btnStartLoadZip"
-            type="button"
-            class="w-full h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-200 font-semibold text-sm flex items-center justify-center gap-2 border border-slate-700 transition"
-          >
-            <i data-lucide="folder-open" class="w-5 h-5 text-amber-400"></i>
-            <span>Eerder project laden (.zip)</span>
-          </button>
-
-          <div class="pt-2">
-            <button
-              id="btnLoadDemo"
-              type="button"
-              class="w-full py-2.5 rounded-xl text-xs font-medium text-blue-400 hover:text-blue-300 hover:bg-slate-800/60 transition flex items-center justify-center gap-1.5"
-            >
-              <i data-lucide="sparkles" class="w-4 h-4"></i>
-              <span>Of laad eerst een interactieve demo-plattegrond</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- INTERACTIEVE KAART-STAGE (TRANSFORMERENDE LAAG VOOR ZOOM & PAN) -->
-    <div id="mapStage" class="hidden absolute inset-0 w-full h-full overflow-hidden touch-none cursor-grab active:cursor-grabbing">
-      <div
-        id="mapTransformLayer"
-        class="origin-top-left absolute top-0 left-0 will-change-transform"
-        style="transform: translate3d(0px, 0px, 0px) scale(1);"
-      >
-        <!-- Plattegrond afbeelding -->
-        <img
-          id="floorplanImage"
-          src=""
-          alt="Plattegrond"
-          draggable="false"
-          class="block max-w-none select-none pointer-events-none shadow-2xl bg-white"
-        />
-        <!-- Container voor de pins bovenop de afbeelding -->
-        <div id="pinsLayer" class="absolute inset-0 w-full h-full"></div>
-      </div>
-    </div>
-
-    <!-- ZWEVENDE ZOOM-KNOPPEN (RECHTSBOVEN IN VIEWPORT) -->
-    <div id="zoomControls" class="hidden absolute top-3 right-3 flex flex-col gap-2 z-20">
-      <button
-        id="btnZoomIn"
-        type="button"
-        aria-label="Inzoomen"
-        class="w-11 h-11 rounded-2xl bg-slate-900/90 backdrop-blur border border-slate-700 text-white shadow-lg flex items-center justify-center active:scale-95 transition"
-      >
-        <i data-lucide="plus" class="w-5 h-5"></i>
-      </button>
-      <button
-        id="btnZoomOut"
-        type="button"
-        aria-label="Uitzoomen"
-        class="w-11 h-11 rounded-2xl bg-slate-900/90 backdrop-blur border border-slate-700 text-white shadow-lg flex items-center justify-center active:scale-95 transition"
-      >
-        <i data-lucide="minus" class="w-5 h-5"></i>
-      </button>
-      <button
-        id="btnZoomReset"
-        type="button"
-        aria-label="Passend in scherm"
-        title="Hele plattegrond tonen"
-        class="w-11 h-11 rounded-2xl bg-slate-900/90 backdrop-blur border border-slate-700 text-slate-200 shadow-lg flex items-center justify-center active:scale-95 transition"
-      >
-        <i data-lucide="maximize-2" class="w-4 h-4"></i>
-      </button>
-    </div>
-
-    <!-- ZWEVENDE ACTIEBALK ONDERIN (PIN PLAATSEN + SNEL OVERZICHT) -->
-    <div id="bottomToolbar" class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-2 rounded-2xl bg-slate-950/90 backdrop-blur-md border border-slate-800 shadow-2xl max-w-[95vw]">
-      <button
-        id="btnTogglePlacePin"
-        type="button"
-        class="h-12 px-5 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-bold text-sm flex items-center gap-2 shadow-lg shadow-blue-950/60 transition shrink-0"
-      >
-        <i data-lucide="map-pin-plus" class="w-5 h-5"></i>
-        <span id="btnPlacePinLabel">Pin plaatsen</span>
-      </button>
-
-      <button
-        id="btnOpenPinList"
-        type="button"
-        class="h-12 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-100 font-semibold text-sm flex items-center gap-2 border border-slate-700 transition shrink-0"
-      >
-        <i data-lucide="list" class="w-4 h-4 text-blue-400"></i>
-        <span>Pins (<span id="currentSheetPinCount">0</span>)</span>
-      </button>
-    </div>
-
-    <!-- ==================== INKLAPBAAR PIN DETAIL PANEEL (BOTTOM SHEET / SIDE DRAWER) ==================== -->
-    <aside
-      id="pinDetailDrawer"
-      class="hidden fixed inset-x-0 bottom-0 md:inset-y-4 md:right-4 md:left-auto md:w-[420px] z-40 bg-slate-900 border-t md:border border-slate-700 rounded-t-3xl md:rounded-3xl shadow-2xl flex flex-col max-h-[85dvh] md:max-h-[calc(100dvh-2rem)] transition-transform duration-200"
-    >
-      <!-- Sleep-handvat op mobiel & header -->
-      <div class="px-4 pt-3 pb-2.5 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <span
-            id="drawerPinBadge"
-            class="w-8 h-8 rounded-full bg-blue-600 text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow"
-          >
-            1
-          </span>
-          <div class="min-w-0">
-            <span class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block">Pin Details</span>
-            <h2 id="drawerPinHeaderTitle" class="text-sm font-bold text-white truncate">Locatiepunt #1</h2>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-1.5 shrink-0">
-          <!-- Verplaats pin knop -->
-          <button
-            id="btnMovePin"
-            type="button"
-            title="Pin verplaatsen op plattegrond"
-            class="h-10 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition"
-          >
-            <i data-lucide="move" class="w-4 h-4"></i>
-            <span>Verplaats</span>
-          </button>
-
-          <!-- Inklappen / Sluiten knop -->
-          <button
-            id="btnCloseDrawer"
-            type="button"
-            title="Inklappen"
-            class="h-10 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1 border border-slate-700 transition"
-          >
-            <i data-lucide="chevron-down" class="w-4 h-4"></i>
-            <span>Inklappen</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Scrollbare inhoud van de pin -->
-      <div class="p-4 overflow-y-auto space-y-4 flex-1">
-        <!-- Titel invoer -->
-        <div>
-          <label for="pinTitleInput" class="block text-xs font-semibold text-slate-300 mb-1">Titel / Ruimte / Onderdeel</label>
-          <input
-            id="pinTitleInput"
-            type="text"
-            placeholder="Bijv. Hoofdverdeler meterkast, Serverruimte..."
-            class="w-full h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-blue-500 transition"
-          />
-        </div>
-
-        <!-- Kleurlabel kiezen -->
-        <div>
-          <span class="block text-xs font-semibold text-slate-300 mb-1.5">Kleurmarkering</span>
-          <div id="pinColorPicker" class="flex items-center gap-2.5">
-            <!-- Kleurknoppen via JS -->
-          </div>
-        </div>
-
-        <!-- Foto's toevoegen (Direct Camera of Bibliotheek) -->
-        <div>
-          <div class="flex items-center justify-between mb-1.5">
-            <span class="text-xs font-semibold text-slate-300">Foto's (<span id="pinPhotoCount">0</span>)</span>
-            <span class="text-[11px] text-slate-400">Automatisch gecomprimeerd</span>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2.5 mb-3">
-            <!-- Direct foto maken met iPhone camera -->
-            <button
-              id="btnTakePhoto"
-              type="button"
-              class="h-12 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 shadow transition"
-            >
-              <i data-lucide="camera" class="w-4 h-4 shrink-0"></i>
-              <span>Foto maken</span>
-            </button>
-
-            <!-- Kies één of meerdere uit bibliotheek -->
-            <button
-              id="btnChoosePhotos"
-              type="button"
-              class="h-12 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 border border-slate-700 transition"
-            >
-              <i data-lucide="images" class="w-4 h-4 text-blue-400 shrink-0"></i>
-              <span>Bibliotheek</span>
-            </button>
-          </div>
-
-          <!-- Foto thumbnails grid -->
-          <div id="pinPhotosGrid" class="grid grid-cols-3 gap-2">
-            <!-- Thumbnails via JS -->
-          </div>
-        </div>
-
-        <!-- Notities -->
-        <div>
-          <label for="pinNotesInput" class="block text-xs font-semibold text-slate-300 mb-1">Notities & Observaties</label>
-          <textarea
-            id="pinNotesInput"
-            rows="3"
-            placeholder="Noteer bijzonderheden, aansluitpunten, maten of aandachtspunten..."
-            class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-blue-500 transition resize-none"
-          ></textarea>
-        </div>
-
-        <!-- Pin verwijderen onderaan -->
-        <div class="pt-2 border-t border-slate-800 flex justify-between items-center">
-          <span id="pinCoordsLabel" class="text-[11px] text-slate-500 font-mono">X: 50% · Y: 50%</span>
-          <button
-            id="btnDeletePin"
-            type="button"
-            class="h-10 px-3 rounded-xl text-rose-400 hover:bg-rose-950/50 text-xs font-semibold flex items-center gap-1.5 transition"
-          >
-            <i data-lucide="trash-2" class="w-4 h-4"></i>
-            <span>Pin verwijderen</span>
-          </button>
-        </div>
-      </div>
-    </aside>
-  </main>
-
-  <!-- ==================== VERBORGEN BESTANDS-INPUTS ==================== -->
-  <!-- Upload plattegronden (PDF, JPG, PNG, WEBP) -->
-  <input
-    id="inputFloorplanFiles"
-    type="file"
-    accept="application/pdf,image/jpeg,image/jpg,image/png,image/webp"
-    multiple
-    class="hidden"
-  />
-  <!-- Camera direct openen op iPhone -->
-  <input
-    id="inputCameraCapture"
-    type="file"
-    accept="image/*"
-    capture="environment"
-    class="hidden"
-  />
-  <!-- Foto's kiezen uit fotobibliotheek -->
-  <input
-    id="inputGallerySelect"
-    type="file"
-    accept="image/*"
-    multiple
-    class="hidden"
-  />
-  <!-- Project .zip inladen -->
-  <input
-    id="inputLoadZip"
-    type="file"
-    accept=".zip,application/zip"
-    class="hidden"
-  />
-
-  <!-- ==================== MODAL: OPSLAAN / DELEN / PDF EXPORT / PROJECTBEHEER ==================== -->
-  <div id="projectModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-slate-900 border border-slate-700 w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-lg font-bold text-white flex items-center gap-2">
-          <i data-lucide="folder-kanban" class="w-5 h-5 text-blue-400"></i>
-          <span>Project Opslaan & Exporteren</span>
-        </h3>
-        <button id="btnCloseProjectModal" type="button" class="w-10 h-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-
-      <p class="text-xs text-slate-400 leading-relaxed">
-        Je wijzigingen worden automatisch offline in je browser bewaard. Gebruik onderstaande opties om een PDF-rapport te maken of het project te delen met collega's.
-      </p>
-
-      <div class="space-y-2.5">
-        <!-- PDF Rapport Exporteren -->
-        <button
-          id="btnExportPdf"
-          type="button"
-          class="w-full h-13 py-3 px-4 rounded-2xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-sm flex items-center justify-between shadow-lg shadow-blue-950/50 transition"
-        >
-          <span class="flex items-center gap-3">
-            <i data-lucide="file-text" class="w-5 h-5"></i>
-            <span class="text-left">
-              <span class="block font-bold">Exporteer PDF-rapport</span>
-              <span class="block text-[11px] text-blue-100 font-normal">Plattegronden met pins + alle foto's & notities</span>
-            </span>
-          </span>
-          <i data-lucide="download" class="w-4 h-4"></i>
-        </button>
-
-        <!-- Project opslaan als .ZIP -->
-        <button
-          id="btnExportZip"
-          type="button"
-          class="w-full py-3 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-white font-semibold text-sm flex items-center justify-between border border-slate-700 transition"
-        >
-          <span class="flex items-center gap-3">
-            <i data-lucide="archive" class="w-5 h-5 text-amber-400"></i>
-            <span class="text-left">
-              <span class="block font-bold">Project opslaan (.zip)</span>
-              <span class="block text-[11px] text-slate-400 font-normal">Tussentijds opslaan of delen met collega's</span>
-            </span>
-          </span>
-          <i data-lucide="share" class="w-4 h-4 text-slate-400"></i>
-        </button>
-
-        <!-- Project laden vanuit .ZIP -->
-        <button
-          id="btnImportZipModal"
-          type="button"
-          class="w-full py-3 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-white font-semibold text-sm flex items-center justify-between border border-slate-700 transition"
-        >
-          <span class="flex items-center gap-3">
-            <i data-lucide="folder-open" class="w-5 h-5 text-emerald-400"></i>
-            <span class="text-left">
-              <span class="block font-bold">Project inladen (.zip)</span>
-              <span class="block text-[11px] text-slate-400 font-normal">Open een eerder opgeslagen schouwbestand</span>
-            </span>
-          </span>
-          <i data-lucide="upload" class="w-4 h-4 text-slate-400"></i>
-        </button>
-
-        <!-- Nieuw leeg project starten -->
-        <div class="pt-2 border-t border-slate-800">
-          <button
-            id="btnNewProject"
-            type="button"
-            class="w-full py-2.5 px-4 rounded-xl bg-rose-950/40 hover:bg-rose-950/70 text-rose-300 border border-rose-900/50 text-xs font-semibold flex items-center justify-center gap-2 transition"
-          >
-            <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
-            <span>Nieuw leeg project starten (wis huidige data)</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: LIJST VAN ALLE PINS OP HUIDIG BLAD ==================== -->
-  <div id="pinListModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-slate-900 border border-slate-700 w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl flex flex-col max-h-[80dvh]">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-800 shrink-0">
-        <h3 class="text-base font-bold text-white flex items-center gap-2">
-          <i data-lucide="map-pin" class="w-4 h-4 text-blue-400"></i>
-          <span>Overzicht pins op dit blad</span>
-        </h3>
-        <button id="btnClosePinList" type="button" class="w-10 h-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-      <div id="pinListItems" class="py-3 overflow-y-auto space-y-2 flex-1">
-        <!-- Lijst items via JS -->
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: BLAD OPTIES (HERNOEMEN / VERWIJDEREN) ==================== -->
-  <div id="sheetOptionsModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-slate-900 border border-slate-700 w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-bold text-white">Blad beheren</h3>
-        <button id="btnCloseSheetOptions" type="button" class="w-10 h-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-      <div>
-        <label for="sheetRenameInput" class="block text-xs font-semibold text-slate-300 mb-1">Naam van dit blad / verdieping</label>
-        <input
-          id="sheetRenameInput"
-          type="text"
-          class="w-full h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-blue-500"
-        />
-      </div>
-      <div class="flex items-center justify-between gap-2 pt-2">
-        <button
-          id="btnDeleteSheet"
-          type="button"
-          class="h-11 px-4 rounded-xl bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 text-xs font-semibold flex items-center gap-1.5 border border-rose-900/50"
-        >
-          <i data-lucide="trash-2" class="w-4 h-4"></i>
-          <span>Blad verwijderen</span>
-        </button>
-        <button
-          id="btnSaveSheetName"
-          type="button"
-          class="h-11 px-5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold"
-        >
-          Opslaan
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: BEVESTIGINGSDIALOOG (IPV ALERT/CONFIRM) ==================== -->
-  <div id="confirmModal" class="hidden fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-700 max-w-sm w-full rounded-3xl p-5 shadow-2xl space-y-4">
-      <h3 id="confirmTitle" class="text-base font-bold text-white">Weet je het zeker?</h3>
-      <p id="confirmMessage" class="text-xs text-slate-300 leading-relaxed"></p>
-      <div class="flex items-center justify-end gap-2 pt-1">
-        <button id="btnConfirmCancel" type="button" class="h-10 px-4 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">
-          Annuleren
-        </button>
-        <button id="btnConfirmOk" type="button" class="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold">
-          Bevestigen
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== FULLSCREEN FOTO LIGHTBOX ==================== -->
-  <div id="photoLightbox" class="hidden fixed inset-0 z-[70] bg-black/95 flex flex-col">
-    <div class="p-3 flex items-center justify-between border-b border-slate-800/80">
-      <span id="lightboxCaption" class="text-xs text-slate-300 font-medium truncate">Foto weergave</span>
-      <div class="flex items-center gap-2">
-        <button
-          id="btnLightboxDelete"
-          type="button"
-          class="h-10 px-3 rounded-xl bg-rose-600/20 text-rose-400 border border-rose-500/30 text-xs font-semibold flex items-center gap-1.5"
-        >
-          <i data-lucide="trash-2" class="w-4 h-4"></i>
-          <span>Verwijderen</span>
-        </button>
-        <button
-          id="btnLightboxClose"
-          type="button"
-          class="w-10 h-10 rounded-xl bg-slate-800 text-white flex items-center justify-center"
-        >
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-    </div>
-    <div class="flex-1 flex items-center justify-center p-4 overflow-hidden">
-      <img id="lightboxImage" src="" alt="Vergrote foto" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl" />
-    </div>
-  </div>
-
-  <!-- ==================== LAAD-OVERLAY & TOAST MELDINGEN ==================== -->
-  <div id="loadingOverlay" class="hidden fixed inset-0 z-[80] bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center">
-    <div class="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4"></div>
-    <p id="loadingText" class="text-sm font-semibold text-white">Bezig met verwerken...</p>
-    <p id="loadingSubtext" class="text-xs text-slate-400 mt-1">Even geduld alstublieft</p>
-  </div>
-
-  <div
-    id="toastBanner"
-    class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[90] bg-slate-800 text-white border border-slate-700 px-4 py-2.5 rounded-2xl shadow-2xl text-xs font-semibold flex items-center gap-2 max-w-[90vw]"
-  >
-    <i data-lucide="info" class="w-4 h-4 text-blue-400 shrink-0"></i>
-    <span id="toastText">Melding</span>
-  </div>
-
-  <!-- ==================== APPLICATIE LOGICA ==================== -->
-  <script>
-    /**
-     * LocatieSchouw — Complete Offline-First Plattegrond & Foto-inspectie Webapp
-     * Architectuur:
-     * - State beheer in geheugen + automatische synchronisatie naar IndexedDB (geen 5MB localStorage limiet)
-     * - PDF.js voor hoge-resolutie rendering van meerpagina-PDF's
-     * - Touch/Mouse Pan & Pinch-to-Zoom viewport met relatieve (%) coördinaten voor pins
-     * - JSZip voor project export/import (.zip) en jsPDF voor offline PDF-rapportage
-     */
-
-    // Kleurenpalet voor pins (met hex voor PDF-export en Tailwind classes voor UI)
     const PIN_COLORS = [
-      { id: 'blue',   label: 'Blauw',  bg: 'bg-blue-600',    ring: 'ring-blue-300',    hex: '#2563eb' },
-      { id: 'red',    label: 'Rood',   bg: 'bg-rose-600',    ring: 'ring-rose-300',    hex: '#e11d48' },
-      { id: 'green',  label: 'Groen',  bg: 'bg-emerald-600', ring: 'ring-emerald-300', hex: '#059669' },
-      { id: 'orange', label: 'Oranje', bg: 'bg-amber-500',   ring: 'ring-amber-200',   hex: '#f59e0b' },
-      { id: 'purple', label: 'Paars',  bg: 'bg-purple-600',  ring: 'ring-purple-300',  hex: '#9333ea' }
+      { id: 'blue', hex: '#2563eb', label: 'Blue' },
+      { id: 'red', hex: '#dc2626', label: 'Red' },
+      { id: 'emerald', hex: '#059669', label: 'Green' },
+      { id: 'amber', hex: '#d97706', label: 'Orange' },
+      { id: 'purple', hex: '#7c3aed', label: 'Purple' }
     ];
 
-    // Centrale applicatie-state
+    // Central application state
     let state = {
-      projectTitle: 'Nieuwe Locatieschouw',
-      sheets: [], // { id, name, imageDataUrl, width, height, pins: [ { id, number, xPct, yPct, title, notes, color, photos: [ { id, dataUrl, timestamp } ] } ] }
+      projectTitle: 'New Site Survey',
+      sheets: [], // { id, name, imageDataUrl, width, height, pins: [] }
       activeSheetId: null,
       selectedPinId: null,
       interactionMode: 'view', // 'view' | 'place_pin' | 'move_pin'
       lightboxPhotoId: null
     };
 
-    // Viewport transform state (Zoom & Pan)
-    const view = {
-      scale: 1,
-      minScale: 0.15,
-      maxScale: 6,
-      x: 0,
-      y: 0,
+    // Pan & Zoom state
+    let transform = { scale: 1, x: 0, y: 0 };
+    let gesture = {
       isDragging: false,
-      dragMoved: false,
       startX: 0,
       startY: 0,
-      lastX: 0,
-      lastY: 0,
-      initialPinchDist: 0,
-      initialPinchScale: 1,
-      pinchCenterX: 0,
-      pinchCenterY: 0
+      originX: 0,
+      originY: 0,
+      moved: false,
+      isPinching: false,
+      initialDist: 0,
+      initialScale: 1,
+      midX: 0,
+      midY: 0
     };
 
-    // IndexedDB helpers
-    const DB_NAME = 'LocatieSchouwDB';
-    const DB_VERSION = 1;
-    const STORE_NAME = 'projects';
-    const PROJECT_KEY = 'active_project';
-    let saveTimeout = null;
-
-    function openDatabase() {
-      return new Promise((resolve, reject) => {
-        const request = indexedDB.open(DB_NAME, DB_VERSION);
-        request.onupgradeneeded = (e) => {
-          const db = e.target.result;
-          if (!db.objectStoreNames.contains(STORE_NAME)) {
-            db.createObjectStore(STORE_NAME);
-          }
-        };
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
+    // Helper functions
+    function generateId(prefix) {
+      return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     }
 
-    async function saveProjectToDB() {
-      const badge = document.getElementById('saveStatusBadge');
-      badge.innerHTML = `<i data-lucide="loader-2" class="w-3 h-3 animate-spin"></i> Opslaan...`;
-      badge.className = 'flex items-center gap-1 text-amber-400';
-      lucide.createIcons();
-
-      try {
-        const db = await openDatabase();
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        const payload = {
-          projectTitle: state.projectTitle,
-          sheets: state.sheets,
-          activeSheetId: state.activeSheetId,
-          updatedAt: new Date().toISOString()
-        };
-        store.put(payload, PROJECT_KEY);
-        await new Promise((res, rej) => {
-          tx.oncomplete = res;
-          tx.onerror = () => rej(tx.error);
-        });
-
-        badge.innerHTML = `<i data-lucide="check-circle-2" class="w-3 h-3"></i> Offline opgeslagen`;
-        badge.className = 'flex items-center gap-1 text-emerald-400';
-        lucide.createIcons();
-      } catch (err) {
-        console.error('Fout bij opslaan in IndexedDB:', err);
-        badge.innerHTML = `<i data-lucide="alert-circle" class="w-3 h-3"></i> Opslagfout`;
-        badge.className = 'flex items-center gap-1 text-rose-400';
-        lucide.createIcons();
-      }
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     }
 
-    function scheduleAutoSave() {
-      updateStatsSummary();
-      if (saveTimeout) clearTimeout(saveTimeout);
-      saveTimeout = setTimeout(() => {
-        saveProjectToDB();
-      }, 400);
-    }
-
-    async function loadProjectFromDB() {
-      try {
-        const db = await openDatabase();
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const store = tx.objectStore(STORE_NAME);
-        const request = store.get(PROJECT_KEY);
-        const data = await new Promise((res, rej) => {
-          request.onsuccess = () => res(request.result);
-          request.onerror = () => rej(request.error);
-        });
-
-        if (data && Array.isArray(data.sheets) && data.sheets.length > 0) {
-          state.projectTitle = data.projectTitle || 'Nieuwe Locatieschouw';
-          state.sheets = data.sheets;
-          state.activeSheetId = data.activeSheetId || data.sheets[0].id;
-          document.getElementById('projectTitleInput').value = state.projectTitle;
-          return true;
-        }
-      } catch (err) {
-        console.warn('Geen bestaand project gevonden in IndexedDB:', err);
-      }
-      return false;
-    }
-
-    // ==================== HULPFUNCTIES VOOR UI & BERICHTEN ====================
-
-    function generateId(prefix = 'id') {
-      return `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
-    }
-
-    function showLoading(text = 'Bezig met verwerken...', subtext = 'Even geduld alstublieft') {
-      document.getElementById('loadingText').textContent = text;
-      document.getElementById('loadingSubtext').textContent = subtext;
-      document.getElementById('loadingOverlay').classList.remove('hidden');
-    }
-
-    function hideLoading() {
-      document.getElementById('loadingOverlay').classList.add('hidden');
-    }
-
-    let toastTimer = null;
-    function showToast(message) {
-      const toast = document.getElementById('toastBanner');
-      document.getElementById('toastText').textContent = message;
-      toast.classList.remove('hidden');
-      if (toastTimer) clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => {
-        toast.classList.add('hidden');
-      }, 3200);
-    }
-
-    function showConfirm(title, message) {
-      return new Promise((resolve) => {
-        const modal = document.getElementById('confirmModal');
-        document.getElementById('confirmTitle').textContent = title;
-        document.getElementById('confirmMessage').textContent = message;
-        modal.classList.remove('hidden');
-
-        const cleanup = (result) => {
-          modal.classList.add('hidden');
-          btnOk.removeEventListener('click', onOk);
-          btnCancel.removeEventListener('click', onCancel);
-          resolve(result);
-        };
-
-        const onOk = () => cleanup(true);
-        const onCancel = () => cleanup(false);
-
-        const btnOk = document.getElementById('btnConfirmOk');
-        const btnCancel = document.getElementById('btnConfirmCancel');
-        btnOk.addEventListener('click', onOk);
-        btnCancel.addEventListener('click', onCancel);
-      });
+    function getColorHex(colorId) {
+      const found = PIN_COLORS.find((c) => c.id === colorId);
+      return found ? found.hex : PIN_COLORS[0].hex;
     }
 
     function getActiveSheet() {
@@ -858,357 +1245,605 @@
       return sheet.pins.find((p) => p.id === state.selectedPinId) || null;
     }
 
-    function getColorMeta(colorId) {
-      return PIN_COLORS.find((c) => c.id === colorId) || PIN_COLORS[0];
+    function getPinDisplayName(pin) {
+      const trimmed = (pin.title || '').trim();
+      return trimmed.length > 0 ? trimmed : `Point #${pin.number}`;
     }
 
-    function updateStatsSummary() {
-      const totalSheets = state.sheets.length;
-      const totalPins = state.sheets.reduce((acc, s) => acc + s.pins.length, 0);
-      document.getElementById('statsSummary').textContent =
-        `${totalSheets} ${totalSheets === 1 ? 'blad' : 'bladen'} · ${totalPins} ${totalPins === 1 ? 'pin' : 'pins'}`;
+    function getPinMapLabel(pin) {
+      const mode = pin.labelMode || 'name';
+      const hasCustomName = Boolean((pin.title || '').trim());
+      const displayName = getPinDisplayName(pin);
+
+      if (mode === 'number' || (!hasCustomName && mode !== 'both')) {
+        return { text: String(pin.number), isPill: false };
+      }
+      if (mode === 'both') {
+        return { text: `${displayName} (#${pin.number})`, isPill: true };
+      }
+      return { text: displayName, isPill: true };
     }
 
-    // ==================== AFBEELDING & PDF VERWERKING ====================
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
 
-    /**
-     * Comprimeert en schaalt een afbeelding naar maximaal maxDim px (standaard 1600px)
-     * zodat iPhone-foto's van 6MB worden teruggebracht naar ~350KB zonder verlies van detail.
-     */
-    function compressImageFile(fileOrDataUrl, maxDim = 1600, quality = 0.80) {
-      return new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => {
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            if (width > height) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
-            } else {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
-            }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, width, height);
-          ctx.drawImage(img, 0, 0, width, height);
-          resolve({
-            dataUrl: canvas.toDataURL('image/jpeg', quality),
-            width,
-            height
-          });
+    function setLoading(visible, text = 'Processing...') {
+      const el = document.getElementById('loadingOverlay');
+      document.getElementById('loadingText').textContent = text;
+      el.classList.toggle('hidden', !visible);
+    }
+
+    function showConfirm(title, message) {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('confirmModal');
+        document.getElementById('confirmTitle').textContent = title;
+        document.getElementById('confirmMessage').textContent = message;
+        modal.classList.remove('hidden');
+
+        const cleanup = (result) => {
+          modal.classList.add('hidden');
+          document.getElementById('btnConfirmOk').onclick = null;
+          document.getElementById('btnConfirmCancel').onclick = null;
+          resolve(result);
         };
-        img.onerror = reject;
 
-        if (typeof fileOrDataUrl === 'string') {
-          img.src = fileOrDataUrl;
-        } else {
-          const reader = new FileReader();
-          reader.onload = (e) => { img.src = e.target.result; };
-          reader.onerror = reject;
-          reader.readAsDataURL(fileOrDataUrl);
-        }
+        document.getElementById('btnConfirmOk').onclick = () => cleanup(true);
+        document.getElementById('btnConfirmCancel').onclick = () => cleanup(false);
       });
     }
 
-    /**
-     * Verwerkt geüploade bestanden (PDF's met 1 of meer pagina's, of afbeeldingen)
-     * en voegt elk blad toe aan het actieve project.
-     */
-    async function handleFloorplanUpload(fileList) {
-      if (!fileList || fileList.length === 0) return;
-      showLoading('Plattegrond(en) verwerken...', 'Bouwtekeningen worden haarscherp voorbereid');
+    // IndexedDB offline storage
+    const DB_NAME = 'LocatieSchouwDB_v2';
+    const STORE_NAME = 'project_store';
 
-      let addedSheetsCount = 0;
-      let firstNewSheetId = null;
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    let saveTimer = null;
+    function scheduleAutoSave() {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        try {
+          const db = await openDB();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put(state, 'current_project');
+        } catch (err) {
+          console.warn('Offline save failed:', err);
+        }
+      }, 400);
+    }
+
+    async function loadFromIndexedDB() {
+      try {
+        const db = await openDB();
+        return await new Promise((resolve) => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get('current_project');
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      } catch {
+        return null;
+      }
+    }
+
+    // UI Rendering
+    function updateStats() {
+      const totalSheets = state.sheets.length;
+      const totalPins = state.sheets.reduce((acc, s) => acc + s.pins.length, 0);
+      const totalPhotos = state.sheets.reduce(
+        (acc, s) => acc + s.pins.reduce((pAcc, p) => pAcc + (p.photos ? p.photos.length : 0), 0),
+        0
+      );
+      document.getElementById('statsSummary').textContent =
+        `${totalSheets} ${totalSheets === 1 ? 'sheet' : 'sheets'} · ${totalPins} ${totalPins === 1 ? 'pin' : 'pins'} · ${totalPhotos} ${totalPhotos === 1 ? 'photo' : 'photos'}`;
+
+      const active = getActiveSheet();
+      document.getElementById('pinListCount').textContent = active ? active.pins.length : 0;
+    }
+
+    function renderSheetsTabs() {
+      const container = document.getElementById('sheetsTabsContainer');
+      container.innerHTML = '';
+
+      state.sheets.forEach((sheet) => {
+        const isActive = sheet.id === state.activeSheetId;
+        const tab = document.createElement('div');
+        tab.className = `sheet-tab ${isActive ? 'active' : ''}`;
+        tab.innerHTML = `
+          <span>${escapeHtml(sheet.name)}</span>
+          <span class="sheet-tab-badge">${sheet.pins.length}</span>
+          <button type="button" class="sheet-tab-close" title="Delete sheet">×</button>
+        `;
+
+        tab.addEventListener('click', (e) => {
+          if (e.target.classList.contains('sheet-tab-close')) return;
+          closePinDrawer();
+          state.activeSheetId = sheet.id;
+          renderAll(true);
+          scheduleAutoSave();
+        });
+
+        tab.querySelector('.sheet-tab-close').addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const ok = await showConfirm(
+            'Delete floorplan?',
+            `Do you want to delete "${sheet.name}" and all its pins?`
+          );
+          if (!ok) return;
+          state.sheets = state.sheets.filter((s) => s.id !== sheet.id);
+          if (state.activeSheetId === sheet.id) {
+            state.activeSheetId = state.sheets[0] ? state.sheets[0].id : null;
+          }
+          closePinDrawer();
+          renderAll(true);
+          scheduleAutoSave();
+        });
+
+        container.appendChild(tab);
+      });
+    }
+
+    function applyTransform() {
+      const stage = document.getElementById('mapStage');
+      stage.style.transform = `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.scale})`;
+    }
+
+    function fitMapToViewport() {
+      const sheet = getActiveSheet();
+      const viewport = document.getElementById('viewportArea');
+      if (!sheet || !viewport) return;
+
+      const vw = viewport.clientWidth;
+      const vh = viewport.clientHeight;
+      const padding = 24;
+      const scaleX = (vw - padding * 2) / sheet.width;
+      const scaleY = (vh - padding * 2) / sheet.height;
+      const scale = Math.max(0.1, Math.min(scaleX, scaleY, 1.5));
+
+      transform.scale = scale;
+      transform.x = (vw - sheet.width * scale) / 2;
+      transform.y = (vh - sheet.height * scale) / 2;
+      applyTransform();
+    }
+
+    function renderPins() {
+      const layer = document.getElementById('pinsLayer');
+      layer.innerHTML = '';
+      const sheet = getActiveSheet();
+      if (!sheet) return;
+
+      sheet.pins.forEach((pin) => {
+        const isSelected = pin.id === state.selectedPinId;
+        const hex = getColorHex(pin.color);
+        const photoCount = pin.photos ? pin.photos.length : 0;
+        const mapLabel = getPinMapLabel(pin);
+
+        const marker = document.createElement('button');
+        marker.type = 'button';
+        marker.className = `map-pin-marker ${isSelected ? 'selected' : ''}`;
+        marker.style.left = `${pin.xPct}%`;
+        marker.style.top = `${pin.yPct}%`;
+
+        // Counter-scale so pins remain legible and tappable at any zoom level
+        const invScale = Math.min(1.35, Math.max(0.65, 1 / Math.sqrt(transform.scale)));
+        marker.style.transform = `translate(-50%, -100%) scale(${invScale})`;
+        marker.style.transformOrigin = '50% 100%';
+
+        if (mapLabel.isPill) {
+          marker.innerHTML = `
+            <div class="pin-pill" style="background-color:${hex};">
+              <span class="pin-label-text">${escapeHtml(mapLabel.text)}</span>
+              ${photoCount > 0 ? `<span class="pin-photo-count">${photoCount}</span>` : ''}
+            </div>
+            <div class="pin-pointer" style="border-top-color:${hex};"></div>
+          `;
+        } else {
+          marker.innerHTML = `
+            <div class="pin-circle" style="background-color:${hex};">
+              <span>${escapeHtml(mapLabel.text)}</span>
+              ${photoCount > 0 ? `<span class="pin-photo-count">${photoCount}</span>` : ''}
+            </div>
+            <div class="pin-pointer" style="border-top-color:${hex};"></div>
+          `;
+        }
+
+        marker.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (state.interactionMode !== 'view') return;
+          openPinDrawer(pin.id);
+        });
+
+        layer.appendChild(marker);
+      });
+
+      updateStats();
+    }
+
+    function renderAll(resetView = false) {
+      document.getElementById('projectTitleInput').value = state.projectTitle;
+      renderSheetsTabs();
+
+      const sheet = getActiveSheet();
+      const emptyState = document.getElementById('emptyState');
+      const mapStage = document.getElementById('mapStage');
+      const zoomControls = document.getElementById('zoomControls');
+      const bottomBar = document.getElementById('bottomBar');
+
+      if (!sheet) {
+        emptyState.classList.remove('hidden');
+        mapStage.classList.add('hidden');
+        zoomControls.classList.add('hidden');
+        bottomBar.classList.add('hidden');
+        updateStats();
+        return;
+      }
+
+      emptyState.classList.add('hidden');
+      mapStage.classList.remove('hidden');
+      zoomControls.classList.remove('hidden');
+      bottomBar.classList.remove('hidden');
+
+      const mapImg = document.getElementById('mapImage');
+      mapImg.style.width = `${sheet.width}px`;
+      mapImg.style.height = `${sheet.height}px`;
+      if (mapImg.src !== sheet.imageDataUrl) {
+        mapImg.src = sheet.imageDataUrl;
+      }
+
+      if (resetView) {
+        fitMapToViewport();
+      }
+      renderPins();
+    }
+
+    // Interaction mode (view / place pin / move pin)
+    function setInteractionMode(mode) {
+      state.interactionMode = mode;
+      const banner = document.getElementById('modeBanner');
+      const bannerText = document.getElementById('modeBannerText');
+
+      if (mode === 'place_pin') {
+        bannerText.textContent = 'Tap on the floorplan to place a new pin';
+        banner.classList.remove('hidden');
+      } else if (mode === 'move_pin') {
+        bannerText.textContent = 'Tap the new location for this pin';
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    // Pin Detail Drawer (collapsible)
+    function openPinDrawer(pinId) {
+      state.selectedPinId = pinId;
+      const pin = getSelectedPin();
+      if (!pin) return;
+
+      const drawer = document.getElementById('pinDetailDrawer');
+      const hex = getColorHex(pin.color);
+      const displayName = getPinDisplayName(pin);
+
+      const badge = document.getElementById('drawerPinBadge');
+      badge.textContent = pin.number;
+      badge.style.backgroundColor = hex;
+
+      document.getElementById('drawerPinHeaderTitle').textContent = displayName;
+      document.getElementById('pinCoordsLabel').textContent = `#${pin.number} · X ${pin.xPct}% · Y ${pin.yPct}%`;
+      document.getElementById('pinTitleInput').value = pin.title || '';
+      document.getElementById('pinNotesInput').value = pin.notes || '';
+
+      updateLabelModeButtons(pin.labelMode || 'name');
+      renderColorPicker(pin.color);
+      renderPinPhotos(pin);
+
+      drawer.classList.remove('hidden');
+      renderPins();
+    }
+
+    function closePinDrawer() {
+      state.selectedPinId = null;
+      document.getElementById('pinDetailDrawer').classList.add('hidden');
+      renderPins();
+    }
+
+    function updateLabelModeButtons(activeMode) {
+      document.querySelectorAll('.label-mode-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-label-mode') === activeMode);
+      });
+    }
+
+    function renderColorPicker(activeColor) {
+      const row = document.getElementById('colorPickerRow');
+      row.innerHTML = '';
+      PIN_COLORS.forEach((c) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `color-dot ${c.id === activeColor ? 'active' : ''}`;
+        btn.style.backgroundColor = c.hex;
+        btn.setAttribute('aria-label', c.label);
+        btn.addEventListener('click', () => {
+          const pin = getSelectedPin();
+          if (!pin) return;
+          pin.color = c.id;
+          document.getElementById('drawerPinBadge').style.backgroundColor = c.hex;
+          renderColorPicker(c.id);
+          renderPins();
+          scheduleAutoSave();
+        });
+        row.appendChild(btn);
+      });
+    }
+
+    function renderPinPhotos(pin) {
+      const grid = document.getElementById('pinPhotosGrid');
+      const photos = pin.photos || [];
+      document.getElementById('drawerPhotoCount').textContent = photos.length;
+      grid.innerHTML = '';
+
+      photos.forEach((photo) => {
+        const card = document.createElement('div');
+        card.className = 'photo-thumb-card';
+        card.innerHTML = `
+          <img src="${photo.dataUrl}" alt="Pin photo" />
+          <button type="button" class="photo-delete-btn" aria-label="Delete photo">×</button>
+        `;
+
+        card.querySelector('img').addEventListener('click', () => {
+          state.lightboxPhotoId = photo.id;
+          document.getElementById('lightboxImage').src = photo.dataUrl;
+          document.getElementById('lightboxCaption').textContent = `${getPinDisplayName(pin)} (#${pin.number})`;
+          document.getElementById('photoLightbox').classList.remove('hidden');
+        });
+
+        card.querySelector('.photo-delete-btn').addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const ok = await showConfirm('Delete photo?', 'Do you want to remove this photo from this pin?');
+          if (!ok) return;
+          pin.photos = pin.photos.filter((p) => p.id !== photo.id);
+          renderPinPhotos(pin);
+          renderPins();
+          scheduleAutoSave();
+        });
+
+        grid.appendChild(card);
+      });
+    }
+
+    // File processing (PDF & Images)
+    function compressImageFile(file, maxDim = 1600, quality = 0.82) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve({
+              dataUrl: canvas.toDataURL('image/jpeg', quality),
+              width: w,
+              height: h
+            });
+          };
+          img.onerror = reject;
+          img.src = reader.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleSheetFilesUpload(fileList) {
+      if (!fileList || fileList.length === 0) return;
+      setLoading(true, 'Loading floorplan(s)...');
 
       try {
-        for (const file of fileList) {
-          const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+        for (const file of Array.from(fileList)) {
+          const baseName = file.name.replace(/\.[^/.]+$/, '');
 
-          if (isPdf) {
+          if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
             if (!window.pdfjsLib) {
-              showToast('PDF-bibliotheek niet geladen. Controleer internet bij eerste keer openen.');
+              showToast('PDF library could not load (check internet on first launch)');
               continue;
             }
             const arrayBuffer = await file.arrayBuffer();
             const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-            const totalPages = pdf.numPages;
 
-            for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-              showLoading(
-                `PDF verwerken (${file.name})`,
-                `Pagina ${pageNum} van ${totalPages} renderen op hoge resolutie...`
-              );
+            for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+              setLoading(true, `Rendering PDF page ${pageNum} of ${pdf.numPages}...`);
               const page = await pdf.getPage(pageNum);
-              // Schaal 2.2 zorgt voor scherpe lijnen en tekst bij inzoomen zonder iOS geheugen te overbelasten
-              const baseViewport = page.getViewport({ scale: 1 });
-              const targetScale = Math.min(2.4, 2600 / Math.max(baseViewport.width, baseViewport.height));
-              const viewport = page.getViewport({ scale: Math.max(1.8, targetScale) });
-
+              const viewport = page.getViewport({ scale: 2.0 });
               const canvas = document.createElement('canvas');
               canvas.width = Math.round(viewport.width);
               canvas.height = Math.round(viewport.height);
               const ctx = canvas.getContext('2d');
-              ctx.fillStyle = '#ffffff';
-              ctx.fillRect(0, 0, canvas.width, canvas.height);
-
               await page.render({ canvasContext: ctx, viewport }).promise;
-              const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
 
-              const cleanBaseName = file.name.replace(/\.pdf$/i, '');
-              const sheetName = totalPages > 1
-                ? `Pag. ${pageNum} - ${cleanBaseName}`
-                : cleanBaseName;
-
+              const sheetName = pdf.numPages > 1 ? `${baseName} (p.${pageNum})` : baseName;
               const newSheet = {
                 id: generateId('sheet'),
                 name: sheetName,
-                imageDataUrl: dataUrl,
+                imageDataUrl: canvas.toDataURL('image/jpeg', 0.88),
                 width: canvas.width,
                 height: canvas.height,
                 pins: []
               };
-
               state.sheets.push(newSheet);
-              if (!firstNewSheetId) firstNewSheetId = newSheet.id;
-              addedSheetsCount++;
+              state.activeSheetId = newSheet.id;
             }
           } else if (file.type.startsWith('image/')) {
-            showLoading(`Afbeelding verwerken (${file.name})...`, 'Optimaliseren voor vloeiend inzoomen');
-            // Plattegrond-afbeeldingen bewaren we tot max 2600px breed voor leesbare bouwtekeningen
-            const compressed = await compressImageFile(file, 2600, 0.88);
-            const cleanName = file.name.replace(/\.(jpg|jpeg|png|webp)$/i, '');
-
+            const compressed = await compressImageFile(file, 2400, 0.88);
             const newSheet = {
               id: generateId('sheet'),
-              name: cleanName,
+              name: baseName,
               imageDataUrl: compressed.dataUrl,
               width: compressed.width,
               height: compressed.height,
               pins: []
             };
-
             state.sheets.push(newSheet);
-            if (!firstNewSheetId) firstNewSheetId = newSheet.id;
-            addedSheetsCount++;
+            state.activeSheetId = newSheet.id;
           }
         }
 
-        if (addedSheetsCount > 0) {
-          state.activeSheetId = firstNewSheetId;
-          state.selectedPinId = null;
-          setInteractionMode('view');
-          renderApp(true);
-          scheduleAutoSave();
-          showToast(`${addedSheetsCount} ${addedSheetsCount === 1 ? 'plattegrond' : 'plattegronden'} toegevoegd`);
-        }
+        renderAll(true);
+        scheduleAutoSave();
+        showToast('Floorplan(s) added');
       } catch (err) {
-        console.error('Fout bij verwerken plattegrond:', err);
-        showToast('Kon bestand niet verwerken. Probeer een ander PDF- of afbeeldingsbestand.');
+        console.error(err);
+        showToast('Error loading file');
       } finally {
-        hideLoading();
+        setLoading(false);
       }
     }
 
-    /**
-     * Genereert een realistische, gedetailleerde demo-plattegrond op een canvas
-     * zodat de gebruiker de app direct kan testen zonder eerst een PDF te zoeken.
-     */
+    async function handlePinPhotosUpload(fileList) {
+      const pin = getSelectedPin();
+      if (!pin || !fileList || fileList.length === 0) return;
+
+      setLoading(true, 'Optimizing and attaching photo(s)...');
+      try {
+        for (const file of Array.from(fileList)) {
+          const compressed = await compressImageFile(file, 1600, 0.8);
+          pin.photos.push({
+            id: generateId('photo'),
+            dataUrl: compressed.dataUrl,
+            timestamp: new Date().toISOString()
+          });
+        }
+        renderPinPhotos(pin);
+        renderPins();
+        scheduleAutoSave();
+        showToast(`${fileList.length} photo(s) added`);
+      } catch (err) {
+        console.error(err);
+        showToast('Could not process photo');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    // Generate demo floorplan
     function loadDemoFloorplan() {
+      const w = 1400;
+      const h = 950;
       const canvas = document.createElement('canvas');
-      canvas.width = 1800;
-      canvas.height = 1200;
+      canvas.width = w;
+      canvas.height = h;
       const ctx = canvas.getContext('2d');
 
-      // Achtergrond & tekenkader
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, w, h);
 
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 6;
-      ctx.strokeRect(60, 60, 1680, 1080);
-
-      // Subtiel bouwkundig raster
-      ctx.strokeStyle = '#f1f5f9';
+      // Grid
+      ctx.strokeStyle = '#e2e8f0';
       ctx.lineWidth = 1;
-      for (let x = 120; x < 1740; x += 60) {
-        ctx.beginPath(); ctx.moveTo(x, 60); ctx.lineTo(x, 1140); ctx.stroke();
+      for (let x = 0; x < w; x += 50) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
       }
-      for (let y = 120; y < 1140; y += 60) {
-        ctx.beginPath(); ctx.moveTo(60, y); ctx.lineTo(1740, y); ctx.stroke();
+      for (let y = 0; y < h; y += 50) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
       }
 
-      // Buitenmuren gebouw
+      // Outer walls
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 14;
-      ctx.strokeRect(180, 160, 1440, 820);
+      ctx.lineWidth = 10;
+      ctx.strokeRect(90, 90, 1220, 770);
 
-      // Binnenwanden
-      ctx.lineWidth = 8;
-      // Serverruimte / Meterkast linksboven
-      ctx.strokeRect(180, 160, 360, 320);
-      // Kantoor 1
-      ctx.strokeRect(540, 160, 480, 320);
-      // Vergaderruimte rechtsboven
-      ctx.strokeRect(1020, 160, 600, 380);
-      // Werkplaats / Magazijn onderin
-      ctx.strokeRect(180, 580, 960, 400);
-      // Entree & Kantine rechtsonder
-      ctx.strokeRect(1140, 540, 480, 440);
+      // Inner walls
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(520, 90); ctx.lineTo(520, 520);
+      ctx.moveTo(90, 520); ctx.lineTo(950, 520);
+      ctx.moveTo(950, 90); ctx.lineTo(950, 860);
+      ctx.stroke();
 
-      // Deuropeningen (witte onderbrekingen + draaicirkels)
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(320, 472, 70, 16);
-      ctx.fillRect(740, 472, 70, 16);
-      ctx.fillRect(1012, 340, 16, 70);
-      ctx.fillRect(620, 572, 90, 16);
-      ctx.fillRect(1340, 972, 90, 16);
+      // Room labels
+      ctx.fillStyle = '#334155';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText('ENTRANCE & RECEPTION', 150, 300);
+      ctx.fillText('SERVER ROOM / PATCH RACK', 555, 300);
+      ctx.fillText('NORTH WORKSHOP', 220, 700);
+      ctx.fillText('WAREHOUSE & UTILITIES', 990, 480);
 
-      // Ruimte-labels
+      // Stamp at bottom
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 26px Inter, sans-serif';
-      ctx.fillText('MER / METERKAST', 225, 310);
-      ctx.fillText('KANTOOR NOORD', 660, 310);
-      ctx.fillText('VERGADERRUIMTE A', 1170, 340);
-      ctx.fillText('PRODUCTIEHAL / WERKPLAATS', 440, 780);
-      ctx.fillText('ENTREE & KANTINE', 1245, 760);
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText('DEMO BLUEPRINT - GROUND FLOOR (SCALE 1:100)', 110, 830);
 
-      ctx.fillStyle = '#64748b';
-      ctx.font = '18px Inter, sans-serif';
-      ctx.fillText('3x400V Hoofdverdeler + Patchkast', 220, 345);
-      ctx.fillText('12 werkplekken · Vloerpotten', 660, 345);
-      ctx.fillText('AV-scherm + Plafond-AP', 1170, 375);
-      ctx.fillText('Krachtstroom 32A langs wand', 440, 815);
-
-      // Titelblok rechtsonder in tekening
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(1260, 1010, 460, 110);
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 20px Inter, sans-serif';
-      ctx.fillText('DEMO BOUWTEKENING — BEGANE GROND', 1280, 1045);
-      ctx.font = '16px Inter, sans-serif';
-      ctx.fillStyle = '#475569';
-      ctx.fillText('Schaal 1:100  |  Tekeningnr: BG-E-01', 1280, 1075);
-      ctx.fillText('Tik op "Pin plaatsen" om foto\'s te koppelen', 1280, 1100);
-
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      const demoSheet = {
+      const sheet = {
         id: generateId('sheet'),
-        name: 'Begane grond (Demo)',
-        imageDataUrl: dataUrl,
-        width: canvas.width,
-        height: canvas.height,
+        name: 'Ground Floor (Demo)',
+        imageDataUrl: canvas.toDataURL('image/png'),
+        width: w,
+        height: h,
         pins: [
           {
             id: generateId('pin'),
             number: 1,
-            xPct: 20.5,
-            yPct: 26.5,
-            title: 'Hoofdverdeler & Patchkast',
-            notes: 'Controleer vrije ruimte voor nieuwe 19-inch wandkast. Voeding 3x25A aanwezig.',
-            color: 'red',
-            photos: []
-          },
-          {
-            id: generateId('pin'),
-            number: 2,
-            xPct: 73.0,
-            yPct: 29.0,
-            title: 'Plafondpunt WiFi Access Point',
-            notes: 'Systeemplafond 2.80m hoog. UTP-kabel doortrekken vanuit MER.',
+            xPct: 48,
+            yPct: 33,
+            title: 'Main Patch Cabinet',
+            labelMode: 'name',
+            notes: '19-inch rack installed. 2 free Cat6 ports available.',
             color: 'blue',
             photos: []
           }
         ]
       };
 
-      state.projectTitle = 'Demo Kantoorpand Oost';
-      document.getElementById('projectTitleInput').value = state.projectTitle;
-      state.sheets = [demoSheet];
-      state.activeSheetId = demoSheet.id;
-      state.selectedPinId = null;
-      renderApp(true);
+      state.sheets = [sheet];
+      state.activeSheetId = sheet.id;
+      renderAll(true);
       scheduleAutoSave();
-      showToast('Demo-plattegrond geladen! Tik op een pin of plaats een nieuwe.');
+      showToast('Demo floorplan loaded');
     }
 
-    // ==================== ZOOM & PAN VIEWPORT ENGINE ====================
-
-    const mapStage = document.getElementById('mapStage');
-    const mapTransformLayer = document.getElementById('mapTransformLayer');
-    const floorplanImage = document.getElementById('floorplanImage');
-
-    function applyTransform() {
-      mapTransformLayer.style.transform = `translate3d(${view.x}px, ${view.y}px, 0px) scale(${view.scale})`;
-      // Houd pins visueel even groot bij extreem in- of uitzoomen voor optimale tikbaarheid
-      const inverseScale = Math.max(0.45, Math.min(1.4, 1 / Math.pow(view.scale, 0.65)));
-      document.querySelectorAll('.map-pin-marker').forEach((el) => {
-        el.style.transform = `translate(-50%, -100%) scale(${inverseScale})`;
-      });
-    }
-
-    function fitFloorplanToScreen() {
-      const sheet = getActiveSheet();
-      if (!sheet) return;
-
-      const container = document.getElementById('viewportContainer');
-      const cw = container.clientWidth;
-      const ch = container.clientHeight;
-      const padding = 24;
-
-      const scaleX = (cw - padding * 2) / sheet.width;
-      const scaleY = (ch - padding * 2) / sheet.height;
-      const fitScale = Math.min(scaleX, scaleY, 1.2);
-
-      view.scale = Math.max(view.minScale, fitScale);
-      view.x = (cw - sheet.width * view.scale) / 2;
-      view.y = (ch - sheet.height * view.scale) / 2;
-      applyTransform();
-    }
-
-    function zoomAtPoint(factor, clientX, clientY) {
-      const rect = mapStage.getBoundingClientRect();
-      const pointerX = clientX - rect.left;
-      const pointerY = clientY - rect.top;
-
-      const newScale = Math.min(view.maxScale, Math.max(view.minScale, view.scale * factor));
-      const scaleRatio = newScale / view.scale;
-
-      view.x = pointerX - (pointerX - view.x) * scaleRatio;
-      view.y = pointerY - (pointerY - view.y) * scaleRatio;
-      view.scale = newScale;
-      applyTransform();
-    }
-
-    // Afhandelen van tik/klik op een exacte positie op de plattegrond
+    // Map tap -> Place or move pin
     function handleMapTap(clientX, clientY) {
       const sheet = getActiveSheet();
-      if (!sheet) return;
+      const mapImg = document.getElementById('mapImage');
+      if (!sheet || !mapImg) return;
 
-      const rect = mapStage.getBoundingClientRect();
-      const stageX = clientX - rect.left;
-      const stageY = clientY - rect.top;
+      const rect = mapImg.getBoundingClientRect();
+      const relX = ((clientX - rect.left) / rect.width) * 100;
+      const relY = ((clientY - rect.top) / rect.height) * 100;
 
-      // Vertaal schermcoördinaten terug naar originele afbeeldingscoördinaten
-      const imgX = (stageX - view.x) / view.scale;
-      const imgY = (stageY - view.y) / view.scale;
+      if (relX < 0 || relX > 100 || relY < 0 || relY > 100) return;
 
-      // Controleer of de tik binnen de grenzen van de tekening valt
-      if (imgX < 0 || imgY < 0 || imgX > sheet.width || imgY > sheet.height) {
-        if (state.interactionMode !== 'view') {
-          showToast('Tik binnen de randen van de plattegrond');
-        }
-        return;
-      }
-
-      const xPct = Number(((imgX / sheet.width) * 100).toFixed(2));
-      const yPct = Number(((imgY / sheet.height) * 100).toFixed(2));
+      const xPct = Math.round(relX * 10) / 10;
+      const yPct = Math.round(relY * 10) / 10;
 
       if (state.interactionMode === 'place_pin') {
         const nextNumber = sheet.pins.length > 0
@@ -1220,981 +1855,502 @@
           number: nextNumber,
           xPct,
           yPct,
-          title: `Punt #${nextNumber}`,
+          title: `Point #${nextNumber}`,
+          labelMode: 'name',
           notes: '',
           color: 'blue',
           photos: []
         };
 
         sheet.pins.push(newPin);
-        state.selectedPinId = newPin.id;
         setInteractionMode('view');
-        renderPins();
         openPinDrawer(newPin.id);
         scheduleAutoSave();
-        showToast(`Pin #${nextNumber} geplaatst`);
+        showToast('Pin placed');
       } else if (state.interactionMode === 'move_pin' && state.selectedPinId) {
         const pin = getSelectedPin();
         if (pin) {
           pin.xPct = xPct;
           pin.yPct = yPct;
-          setInteractionMode('view');
+          document.getElementById('pinCoordsLabel').textContent = `#${pin.number} · X ${pin.xPct}% · Y ${pin.yPct}%`;
           renderPins();
-          openPinDrawer(pin.id);
           scheduleAutoSave();
-          showToast(`Pin #${pin.number} verplaatst`);
+          showToast('Pin moved');
         }
-      } else {
-        // Normale kijkmodus: tik naast een pin klapt een eventueel geopend detailpaneel in
-        if (state.selectedPinId) {
-          closePinDrawer();
-        }
+        setInteractionMode('view');
       }
     }
 
-    // Muis-interacties (slepen, scroll-zoom, klik)
-    mapStage.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      view.isDragging = true;
-      view.dragMoved = false;
-      view.startX = e.clientX;
-      view.startY = e.clientY;
-      view.lastX = e.clientX;
-      view.lastY = e.clientY;
-    });
+    // Pan & Pinch-to-Zoom on viewport
+    function setupViewportGestures() {
+      const viewport = document.getElementById('viewportArea');
 
-    window.addEventListener('mousemove', (e) => {
-      if (!view.isDragging) return;
-      const dx = e.clientX - view.lastX;
-      const dy = e.clientY - view.lastY;
-      if (Math.hypot(e.clientX - view.startX, e.clientY - view.startY) > 6) {
-        view.dragMoved = true;
-      }
-      view.x += dx;
-      view.y += dy;
-      view.lastX = e.clientX;
-      view.lastY = e.clientY;
-      applyTransform();
-    });
+      viewport.addEventListener('mousedown', (e) => {
+        if (e.target.closest('.map-pin-marker') || e.target.closest('.zoom-controls') || e.target.closest('.empty-state')) return;
+        gesture.isDragging = true;
+        gesture.moved = false;
+        gesture.startX = e.clientX;
+        gesture.startY = e.clientY;
+        gesture.originX = transform.x;
+        gesture.originY = transform.y;
+      });
 
-    window.addEventListener('mouseup', (e) => {
-      if (!view.isDragging) return;
-      view.isDragging = false;
-      if (!view.dragMoved && e.target.closest('#mapStage') && !e.target.closest('.map-pin-marker')) {
-        handleMapTap(e.clientX, e.clientY);
-      }
-    });
+      window.addEventListener('mousemove', (e) => {
+        if (!gesture.isDragging) return;
+        const dx = e.clientX - gesture.startX;
+        const dy = e.clientY - gesture.startY;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) gesture.moved = true;
+        transform.x = gesture.originX + dx;
+        transform.y = gesture.originY + dy;
+        applyTransform();
+      });
 
-    mapStage.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.14 : 0.88;
-      zoomAtPoint(factor, e.clientX, e.clientY);
-    }, { passive: false });
-
-    // Touch-interacties voor iPhone/iPad (1 vinger pannen/tikken, 2 vingers pinch-to-zoom)
-    mapStage.addEventListener('touchstart', (e) => {
-      if (e.touches.length === 1) {
-        const t = e.touches[0];
-        view.isDragging = true;
-        view.dragMoved = false;
-        view.startX = t.clientX;
-        view.startY = t.clientY;
-        view.lastX = t.clientX;
-        view.lastY = t.clientY;
-      } else if (e.touches.length === 2) {
-        view.isDragging = false;
-        view.dragMoved = true;
-        const t1 = e.touches[0];
-        const t2 = e.touches[1];
-        view.initialPinchDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-        view.initialPinchScale = view.scale;
-        view.pinchCenterX = (t1.clientX + t2.clientX) / 2;
-        view.pinchCenterY = (t1.clientY + t2.clientY) / 2;
-      }
-    }, { passive: true });
-
-    mapStage.addEventListener('touchmove', (e) => {
-      if (e.touches.length === 1 && view.isDragging) {
-        const t = e.touches[0];
-        const dx = t.clientX - view.lastX;
-        const dy = t.clientY - view.lastY;
-        if (Math.hypot(t.clientX - view.startX, t.clientY - view.startY) > 8) {
-          view.dragMoved = true;
+      window.addEventListener('mouseup', (e) => {
+        if (!gesture.isDragging) return;
+        gesture.isDragging = false;
+        if (!gesture.moved && state.interactionMode !== 'view') {
+          handleMapTap(e.clientX, e.clientY);
         }
-        view.x += dx;
-        view.y += dy;
-        view.lastX = t.clientX;
-        view.lastY = t.clientY;
-        applyTransform();
-      } else if (e.touches.length === 2 && view.initialPinchDist > 0) {
-        const t1 = e.touches[0];
-        const t2 = e.touches[1];
-        const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-        const targetScale = Math.min(
-          view.maxScale,
-          Math.max(view.minScale, view.initialPinchScale * (currentDist / view.initialPinchDist))
-        );
+      });
 
-        const rect = mapStage.getBoundingClientRect();
-        const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
-        const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
+      viewport.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const rect = viewport.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const factor = e.deltaY < 0 ? 1.15 : 0.87;
+        zoomAtPoint(mx, my, factor);
+      }, { passive: false });
 
-        const scaleRatio = targetScale / view.scale;
-        view.x = midX - (midX - view.x) * scaleRatio;
-        view.y = midY - (midY - view.y) * scaleRatio;
-        view.scale = targetScale;
-        applyTransform();
-      }
-    }, { passive: true });
+      // Touch events (iPhone drag + pinch zoom)
+      viewport.addEventListener('touchstart', (e) => {
+        if (e.target.closest('.map-pin-marker') || e.target.closest('.zoom-controls') || e.target.closest('.empty-state')) return;
 
-    mapStage.addEventListener('touchend', (e) => {
-      if (e.touches.length === 0) {
-        if (view.isDragging && !view.dragMoved && e.changedTouches.length === 1) {
+        if (e.touches.length === 1) {
+          gesture.isDragging = true;
+          gesture.isPinching = false;
+          gesture.moved = false;
+          gesture.startX = e.touches[0].clientX;
+          gesture.startY = e.touches[0].clientY;
+          gesture.originX = transform.x;
+          gesture.originY = transform.y;
+        } else if (e.touches.length === 2) {
+          gesture.isDragging = false;
+          gesture.isPinching = true;
+          gesture.moved = true;
+          const t1 = e.touches[0];
+          const t2 = e.touches[1];
+          gesture.initialDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+          gesture.initialScale = transform.scale;
+          const rect = viewport.getBoundingClientRect();
+          gesture.midX = ((t1.clientX + t2.clientX) / 2) - rect.left;
+          gesture.midY = ((t1.clientY + t2.clientY) / 2) - rect.top;
+        }
+      }, { passive: true });
+
+      viewport.addEventListener('touchmove', (e) => {
+        if (e.touches.length === 1 && gesture.isDragging) {
+          const dx = e.touches[0].clientX - gesture.startX;
+          const dy = e.touches[0].clientY - gesture.startY;
+          if (Math.abs(dx) > 6 || Math.abs(dy) > 6) gesture.moved = true;
+          transform.x = gesture.originX + dx;
+          transform.y = gesture.originY + dy;
+          applyTransform();
+        } else if (e.touches.length === 2 && gesture.isPinching) {
+          const t1 = e.touches[0];
+          const t2 = e.touches[1];
+          const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+          const targetScale = Math.min(5, Math.max(0.15, gesture.initialScale * (dist / gesture.initialDist)));
+          const factor = targetScale / transform.scale;
+          zoomAtPoint(gesture.midX, gesture.midY, factor);
+        }
+      }, { passive: true });
+
+      viewport.addEventListener('touchend', (e) => {
+        if (gesture.isDragging && !gesture.moved && e.changedTouches.length === 1 && state.interactionMode !== 'view') {
           const t = e.changedTouches[0];
-          if (!e.target.closest('.map-pin-marker')) {
-            handleMapTap(t.clientX, t.clientY);
-          }
+          handleMapTap(t.clientX, t.clientY);
         }
-        view.isDragging = false;
-        view.initialPinchDist = 0;
-      }
-    });
-
-    // ==================== MODUS & RENDERING FUNCTIES ====================
-
-    function setInteractionMode(mode) {
-      state.interactionMode = mode;
-      const banner = document.getElementById('modeBanner');
-      const bannerText = document.getElementById('modeBannerText');
-      const btnPlace = document.getElementById('btnTogglePlacePin');
-      const btnLabel = document.getElementById('btnPlacePinLabel');
-
-      if (mode === 'place_pin') {
-        closePinDrawer(false);
-        banner.classList.remove('hidden');
-        bannerText.textContent = 'Tik op de plattegrond om een nieuwe pin te plaatsen';
-        btnPlace.className = 'h-12 px-5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm flex items-center gap-2 shadow-lg transition shrink-0';
-        btnLabel.textContent = 'Tik op kaart...';
-        mapStage.style.cursor = 'crosshair';
-      } else if (mode === 'move_pin') {
-        const pin = getSelectedPin();
-        // Klap het paneel tijdelijk in zodat de gebruiker de hele kaart ziet om de nieuwe plek aan te tikken
-        document.getElementById('pinDetailDrawer').classList.add('hidden');
-        banner.classList.remove('hidden');
-        bannerText.textContent = `Tik op de nieuwe plek voor Pin #${pin ? pin.number : ''}`;
-        mapStage.style.cursor = 'crosshair';
-      } else {
-        banner.classList.add('hidden');
-        btnPlace.className = 'h-12 px-5 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-bold text-sm flex items-center gap-2 shadow-lg shadow-blue-950/60 transition shrink-0';
-        btnLabel.textContent = 'Pin plaatsen';
-        mapStage.style.cursor = 'grab';
-      }
-    }
-
-    function renderSheetTabs() {
-      const bar = document.getElementById('sheetsBar');
-      const container = document.getElementById('sheetsTabsContainer');
-
-      if (state.sheets.length === 0) {
-        bar.classList.add('hidden');
-        return;
-      }
-
-      bar.classList.remove('hidden');
-      container.innerHTML = '';
-
-      state.sheets.forEach((sheet) => {
-        const isActive = sheet.id === state.activeSheetId;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = isActive
-          ? 'h-10 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center gap-2 shrink-0 shadow transition'
-          : 'h-10 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium flex items-center gap-2 shrink-0 border border-slate-700/70 transition';
-
-        btn.innerHTML = `
-          <span class="truncate max-w-[160px]">${escapeHtml(sheet.name)}</span>
-          <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold ${isActive ? 'bg-blue-800 text-blue-100' : 'bg-slate-700 text-slate-300'}">
-            ${sheet.pins.length}
-          </span>
-        `;
-
-        btn.addEventListener('click', () => {
-          if (state.activeSheetId !== sheet.id) {
-            state.activeSheetId = sheet.id;
-            state.selectedPinId = null;
-            setInteractionMode('view');
-            closePinDrawer();
-            renderApp(true);
-            scheduleAutoSave();
-          }
-        });
-
-        container.appendChild(btn);
+        if (e.touches.length === 0) {
+          gesture.isDragging = false;
+          gesture.isPinching = false;
+        }
       });
     }
 
-    function renderPins() {
-      const pinsLayer = document.getElementById('pinsLayer');
-      const sheet = getActiveSheet();
-      pinsLayer.innerHTML = '';
-
-      if (!sheet) {
-        document.getElementById('currentSheetPinCount').textContent = '0';
-        return;
-      }
-
-      document.getElementById('currentSheetPinCount').textContent = String(sheet.pins.length);
-
-      sheet.pins.forEach((pin) => {
-        const isSelected = pin.id === state.selectedPinId;
-        const colorMeta = getColorMeta(pin.color);
-        const hasPhotos = pin.photos && pin.photos.length > 0;
-
-        const marker = document.createElement('button');
-        marker.type = 'button';
-        marker.className = `map-pin-marker absolute z-10 flex flex-col items-center group focus:outline-none`;
-        marker.style.left = `${pin.xPct}%`;
-        marker.style.top = `${pin.yPct}%`;
-        marker.style.transformOrigin = '50% 100%';
-        if (isSelected) marker.style.zIndex = '25';
-
-        marker.innerHTML = `
-          <div class="relative w-10 h-10 rounded-full ${colorMeta.bg} text-white font-extrabold text-sm flex items-center justify-center shadow-xl border-2 ${isSelected ? 'border-white ring-4 ' + colorMeta.ring + ' pin-pulse' : 'border-white/90'} transition-transform group-active:scale-110">
-            ${pin.number}
-            ${hasPhotos ? `<span class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-slate-950 text-white text-[9px] font-bold flex items-center justify-center border border-slate-600">${pin.photos.length}</span>` : ''}
-          </div>
-          <div class="w-0 h-0 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent border-t-[8px] -mt-0.5" style="border-top-color: ${colorMeta.hex};"></div>
-        `;
-
-        marker.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (state.interactionMode === 'move_pin') return;
-          setInteractionMode('view');
-          if (state.selectedPinId === pin.id && !document.getElementById('pinDetailDrawer').classList.contains('hidden')) {
-            // Tik op al geopende pin klapt hem weer in
-            closePinDrawer();
-          } else {
-            openPinDrawer(pin.id);
-          }
-        });
-
-        pinsLayer.appendChild(marker);
-      });
-
+    function zoomAtPoint(px, py, factor) {
+      const nextScale = Math.min(5, Math.max(0.15, transform.scale * factor));
+      const actualFactor = nextScale / transform.scale;
+      transform.x = px - (px - transform.x) * actualFactor;
+      transform.y = py - (py - transform.y) * actualFactor;
+      transform.scale = nextScale;
       applyTransform();
-      renderSheetTabs();
-      updateStatsSummary();
-    }
-
-    function renderApp(resetZoom = false) {
-      const emptyView = document.getElementById('emptyStateView');
-      const zoomControls = document.getElementById('zoomControls');
-      const bottomToolbar = document.getElementById('bottomToolbar');
-      const sheet = getActiveSheet();
-
-      renderSheetTabs();
-      updateStatsSummary();
-
-      if (!sheet) {
-        emptyView.classList.remove('hidden');
-        mapStage.classList.add('hidden');
-        zoomControls.classList.add('hidden');
-        bottomToolbar.classList.add('hidden');
-        closePinDrawer();
-        return;
-      }
-
-      emptyView.classList.add('hidden');
-      mapStage.classList.remove('hidden');
-      zoomControls.classList.remove('hidden');
-      bottomToolbar.classList.remove('hidden');
-
-      floorplanImage.style.width = `${sheet.width}px`;
-      floorplanImage.style.height = `${sheet.height}px`;
-      floorplanImage.src = sheet.imageDataUrl;
-
-      renderPins();
-
-      if (resetZoom) {
-        requestAnimationFrame(() => fitFloorplanToScreen());
-      }
-    }
-
-    // ==================== PIN DETAIL DRAWER (IN-/UITKLAPBAAR) ====================
-
-    function openPinDrawer(pinId) {
-      state.selectedPinId = pinId;
-      const pin = getSelectedPin();
-      if (!pin) return;
-
-      const drawer = document.getElementById('pinDetailDrawer');
-      const colorMeta = getColorMeta(pin.color);
-
-      const badge = document.getElementById('drawerPinBadge');
-      badge.textContent = pin.number;
-      badge.className = `w-8 h-8 rounded-full ${colorMeta.bg} text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow`;
-
-      document.getElementById('drawerPinHeaderTitle').textContent = pin.title || `Locatiepunt #${pin.number}`;
-      document.getElementById('pinTitleInput').value = pin.title || '';
-      document.getElementById('pinNotesInput').value = pin.notes || '';
-      document.getElementById('pinCoordsLabel').textContent = `Positie: X ${pin.xPct}% · Y ${pin.yPct}%`;
-
-      renderColorPicker(pin.color);
-      renderPinPhotos(pin);
-
-      drawer.classList.remove('hidden');
       renderPins();
     }
 
-    function closePinDrawer(clearSelection = true) {
-      document.getElementById('pinDetailDrawer').classList.add('hidden');
-      if (clearSelection) {
-        state.selectedPinId = null;
-        renderPins();
-      }
-    }
-
-    function renderColorPicker(activeColorId) {
-      const container = document.getElementById('pinColorPicker');
-      container.innerHTML = '';
-
-      PIN_COLORS.forEach((c) => {
-        const isSelected = c.id === activeColorId;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.title = c.label;
-        btn.className = `w-9 h-9 rounded-full ${c.bg} flex items-center justify-center transition ${isSelected ? 'ring-2 ring-white scale-110' : 'opacity-75 hover:opacity-100'}`;
-        btn.innerHTML = isSelected ? `<i data-lucide="check" class="w-4 h-4 text-white"></i>` : '';
-
-        btn.addEventListener('click', () => {
-          const pin = getSelectedPin();
-          if (!pin) return;
-          pin.color = c.id;
-          openPinDrawer(pin.id);
-          scheduleAutoSave();
-        });
-
-        container.appendChild(btn);
-      });
-      lucide.createIcons();
-    }
-
-    function renderPinPhotos(pin) {
-      const grid = document.getElementById('pinPhotosGrid');
-      const photos = pin.photos || [];
-      document.getElementById('pinPhotoCount').textContent = String(photos.length);
-      grid.innerHTML = '';
-
-      if (photos.length === 0) {
-        grid.innerHTML = `
-          <div class="col-span-3 py-4 px-3 rounded-xl border border-dashed border-slate-700 text-center text-xs text-slate-400">
-            Nog geen foto's gekoppeld aan dit punt.
-          </div>
-        `;
-        return;
-      }
-
-      photos.forEach((photo, idx) => {
-        const card = document.createElement('div');
-        card.className = 'relative aspect-square rounded-xl overflow-hidden bg-slate-950 border border-slate-700 group';
-        card.innerHTML = `
-          <img src="${photo.dataUrl}" alt="Foto ${idx + 1}" class="w-full h-full object-cover cursor-pointer" />
-          <button
-            type="button"
-            aria-label="Foto verwijderen"
-            class="delete-photo-btn absolute top-1.5 right-1.5 w-7 h-7 rounded-lg bg-slate-950/80 text-rose-400 hover:bg-rose-600 hover:text-white flex items-center justify-center shadow"
-          >
-            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-          </button>
-        `;
-
-        card.querySelector('img').addEventListener('click', () => {
-          openLightbox(photo.id);
-        });
-
-        card.querySelector('.delete-photo-btn').addEventListener('click', (e) => {
-          e.stopPropagation();
-          pin.photos = pin.photos.filter((p) => p.id !== photo.id);
-          renderPinPhotos(pin);
-          renderPins();
-          scheduleAutoSave();
-          showToast('Foto verwijderd');
-        });
-
-        grid.appendChild(card);
-      });
-      lucide.createIcons();
-    }
-
-    async function handlePinPhotosUpload(fileList) {
-      const pin = getSelectedPin();
-      if (!pin || !fileList || fileList.length === 0) return;
-
-      showLoading('Foto(\'s) verwerken...', 'Optimaliseren voor scherpe weergave & compacte opslag');
-      try {
-        for (const file of fileList) {
-          if (!file.type.startsWith('image/')) continue;
-          const compressed = await compressImageFile(file, 1600, 0.80);
-          pin.photos.push({
-            id: generateId('photo'),
-            dataUrl: compressed.dataUrl,
-            timestamp: new Date().toISOString()
-          });
-        }
-        renderPinPhotos(pin);
-        renderPins();
-        scheduleAutoSave();
-        showToast(`${fileList.length} ${fileList.length === 1 ? 'foto' : 'foto\'s'} toegevoegd`);
-      } catch (err) {
-        console.error('Fout bij verwerken foto:', err);
-        showToast('Kon foto niet verwerken');
-      } finally {
-        hideLoading();
-      }
-    }
-
-    // Lightbox voor vergrote fotoweergave
-    function openLightbox(photoId) {
-      const pin = getSelectedPin();
-      if (!pin) return;
-      const photo = pin.photos.find((p) => p.id === photoId);
-      if (!photo) return;
-
-      state.lightboxPhotoId = photoId;
-      document.getElementById('lightboxImage').src = photo.dataUrl;
-      document.getElementById('lightboxCaption').textContent = `Pin #${pin.number} — ${pin.title || 'Locatiepunt'}`;
-      document.getElementById('photoLightbox').classList.remove('hidden');
-    }
-
-    function closeLightbox() {
-      state.lightboxPhotoId = null;
-      document.getElementById('photoLightbox').classList.add('hidden');
-    }
-
-    // ==================== PROJECT EXPORT & IMPORT (.ZIP) ====================
-
+    // Export to ZIP
     async function exportProjectZip() {
-      if (state.sheets.length === 0) {
-        showToast('Voeg eerst een plattegrond toe om op te slaan');
-        return;
-      }
       if (!window.JSZip) {
-        showToast('ZIP-module niet beschikbaar');
+        showToast('ZIP library not loaded');
         return;
       }
-
-      showLoading('Projectbestand (.zip) samenstellen...', 'Plattegronden, pins en foto\'s worden ingepakt');
+      setLoading(true, 'Packaging project as ZIP...');
       try {
-        const zip = new JSZip();
-        const sheetsFolder = zip.folder('plattegronden');
-        const photosFolder = zip.folder('fotos');
-
-        const cleanMetadata = {
-          version: 1,
-          app: 'LocatieSchouw',
-          exportedAt: new Date().toISOString(),
+        const zip = new window.JSZip();
+        const exportData = {
           projectTitle: state.projectTitle,
-          activeSheetId: state.activeSheetId,
+          exportedAt: new Date().toISOString(),
           sheets: []
         };
 
-        for (let sIdx = 0; sIdx < state.sheets.length; sIdx++) {
-          const sheet = state.sheets[sIdx];
-          const sheetFileName = `blad_${sIdx + 1}_${sheet.id}.jpg`;
-          const sheetBase64 = sheet.imageDataUrl.split(',')[1];
-          sheetsFolder.file(sheetFileName, sheetBase64, { base64: true });
+        for (const sheet of state.sheets) {
+          const sheetFile = `sheets/${sheet.id}.jpg`;
+          zip.file(sheetFile, sheet.imageDataUrl.split(',')[1], { base64: true });
 
-          const metaSheet = {
-            id: sheet.id,
-            name: sheet.name,
-            fileName: `plattegronden/${sheetFileName}`,
-            width: sheet.width,
-            height: sheet.height,
-            pins: []
-          };
-
+          const cleanPins = [];
           for (const pin of sheet.pins) {
-            const metaPin = {
+            const cleanPhotos = [];
+            for (const photo of (pin.photos || [])) {
+              const photoFile = `photos/${photo.id}.jpg`;
+              zip.file(photoFile, photo.dataUrl.split(',')[1], { base64: true });
+              cleanPhotos.push({ id: photo.id, file: photoFile, timestamp: photo.timestamp });
+            }
+            cleanPins.push({
               id: pin.id,
               number: pin.number,
               xPct: pin.xPct,
               yPct: pin.yPct,
               title: pin.title,
+              labelMode: pin.labelMode || 'name',
               notes: pin.notes,
               color: pin.color,
-              photos: []
-            };
-
-            for (let pIdx = 0; pIdx < (pin.photos || []).length; pIdx++) {
-              const photo = pin.photos[pIdx];
-              const photoFileName = `pin_${pin.number}_foto_${pIdx + 1}_${photo.id}.jpg`;
-              const photoBase64 = photo.dataUrl.split(',')[1];
-              photosFolder.file(photoFileName, photoBase64, { base64: true });
-
-              metaPin.photos.push({
-                id: photo.id,
-                fileName: `fotos/${photoFileName}`,
-                timestamp: photo.timestamp
-              });
-            }
-
-            metaSheet.pins.push(metaPin);
+              photos: cleanPhotos
+            });
           }
 
-          cleanMetadata.sheets.push(metaSheet);
+          exportData.sheets.push({
+            id: sheet.id,
+            name: sheet.name,
+            file: sheetFile,
+            width: sheet.width,
+            height: sheet.height,
+            pins: cleanPins
+          });
         }
 
-        zip.file('project.json', JSON.stringify(cleanMetadata, null, 2));
-
-        const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-        const safeTitle = (state.projectTitle || 'Locatieschouw')
-          .replace(/[^a-z0-9\-_ ]/gi, '')
-          .trim()
-          .replace(/\s+/g, '_');
-        const dateStr = new Date().toISOString().slice(0, 10);
-        triggerDownload(blob, `${safeTitle}_${dateStr}.zip`);
-
-        document.getElementById('projectModal').classList.add('hidden');
-        showToast('Projectbestand (.zip) gedownload!');
+        zip.file('project.json', JSON.stringify(exportData, null, 2));
+        const blob = await zip.generateAsync({ type: 'blob' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const safeTitle = (state.projectTitle || 'SiteSurvey').replace(/[^a-zA-Z0-9_-]/g, '_');
+        a.href = url;
+        a.download = `${safeTitle}.zip`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('ZIP file downloaded');
       } catch (err) {
-        console.error('Fout bij exporteren ZIP:', err);
-        showToast('Er ging iets mis bij het maken van het ZIP-bestand');
+        console.error(err);
+        showToast('Error saving as ZIP');
       } finally {
-        hideLoading();
+        setLoading(false);
       }
     }
 
+    // Import from ZIP
     async function importProjectZip(file) {
       if (!file || !window.JSZip) return;
-      showLoading('Projectbestand (.zip) inladen...', 'Plattegronden en foto\'s worden hersteld');
-
+      setLoading(true, 'Opening project from ZIP...');
       try {
-        const zip = await JSZip.loadAsync(file);
+        const zip = await window.JSZip.loadAsync(file);
         const jsonFile = zip.file('project.json');
-        if (!jsonFile) {
-          throw new Error('Geen geldig LocatieSchouw project (project.json ontbreekt)');
-        }
+        if (!jsonFile) throw new Error('No project.json found');
 
-        const jsonText = await jsonFile.async('string');
-        const metadata = JSON.parse(jsonText);
-
+        const meta = JSON.parse(await jsonFile.async('string'));
         const restoredSheets = [];
-        for (const metaSheet of metadata.sheets || []) {
-          const imgEntry = zip.file(metaSheet.fileName);
-          if (!imgEntry) continue;
-          const imgBase64 = await imgEntry.async('base64');
-          const imageDataUrl = `data:image/jpeg;base64,${imgBase64}`;
 
+        for (const s of (meta.sheets || [])) {
+          const sheetZipObj = zip.file(s.file);
+          if (!sheetZipObj) continue;
+          const sheetB64 = await sheetZipObj.async('base64');
           const restoredPins = [];
-          for (const metaPin of metaSheet.pins || []) {
+
+          for (const p of (s.pins || [])) {
             const restoredPhotos = [];
-            for (const metaPhoto of metaPin.photos || []) {
-              const photoEntry = zip.file(metaPhoto.fileName);
-              if (!photoEntry) continue;
-              const photoBase64 = await photoEntry.async('base64');
+            for (const ph of (p.photos || [])) {
+              const phObj = zip.file(ph.file);
+              if (!phObj) continue;
+              const phB64 = await phObj.async('base64');
               restoredPhotos.push({
-                id: metaPhoto.id || generateId('photo'),
-                dataUrl: `data:image/jpeg;base64,${photoBase64}`,
-                timestamp: metaPhoto.timestamp || new Date().toISOString()
+                id: ph.id || generateId('photo'),
+                dataUrl: `data:image/jpeg;base64,${phB64}`,
+                timestamp: ph.timestamp || ''
               });
             }
-
             restoredPins.push({
-              id: metaPin.id || generateId('pin'),
-              number: metaPin.number,
-              xPct: metaPin.xPct,
-              yPct: metaPin.yPct,
-              title: metaPin.title || '',
-              notes: metaPin.notes || '',
-              color: metaPin.color || 'blue',
+              id: p.id || generateId('pin'),
+              number: p.number,
+              xPct: p.xPct,
+              yPct: p.yPct,
+              title: p.title || '',
+              labelMode: p.labelMode || 'name',
+              notes: p.notes || '',
+              color: p.color || 'blue',
               photos: restoredPhotos
             });
           }
 
           restoredSheets.push({
-            id: metaSheet.id || generateId('sheet'),
-            name: metaSheet.name || 'Plattegrond',
-            imageDataUrl,
-            width: metaSheet.width || 1600,
-            height: metaSheet.height || 1200,
+            id: s.id || generateId('sheet'),
+            name: s.name || 'Floorplan',
+            imageDataUrl: `data:image/jpeg;base64,${sheetB64}`,
+            width: s.width || 1200,
+            height: s.height || 800,
             pins: restoredPins
           });
         }
 
-        if (restoredSheets.length === 0) {
-          throw new Error('Geen plattegronden gevonden in dit ZIP-bestand');
-        }
-
-        state.projectTitle = metadata.projectTitle || 'Geïmporteerde Schouw';
-        document.getElementById('projectTitleInput').value = state.projectTitle;
+        state.projectTitle = meta.projectTitle || 'Imported Project';
         state.sheets = restoredSheets;
-        state.activeSheetId = metadata.activeSheetId && restoredSheets.some(s => s.id === metadata.activeSheetId)
-          ? metadata.activeSheetId
-          : restoredSheets[0].id;
-        state.selectedPinId = null;
-
-        setInteractionMode('view');
+        state.activeSheetId = restoredSheets[0] ? restoredSheets[0].id : null;
         closePinDrawer();
-        document.getElementById('projectModal').classList.add('hidden');
-        renderApp(true);
+        renderAll(true);
         scheduleAutoSave();
-        showToast('Project succesvol ingeladen!');
+        showToast('Project loaded successfully');
       } catch (err) {
-        console.error('Fout bij importeren ZIP:', err);
-        showToast(err.message || 'Kon ZIP-bestand niet openen');
+        console.error(err);
+        showToast('Invalid project file');
       } finally {
-        hideLoading();
+        setLoading(false);
       }
     }
 
-    // ==================== PDF-RAPPORT GENERATOR (CLIENT-SIDE) ====================
-
-    /**
-     * Tekent de plattegrond inclusief alle genummerde gekleurde pins op een offscreen canvas
-     * zodat de PDF een haarscherpe overzichtskaart bevat.
-     */
-    function renderAnnotatedFloorplanDataUrl(sheet) {
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          canvas.width = sheet.width;
-          canvas.height = sheet.height;
-          const ctx = canvas.getContext('2d');
-
-          ctx.drawImage(img, 0, 0, sheet.width, sheet.height);
-
-          // Schaalfactor voor pins op basis van de resolutie van de plattegrond
-          const pinRadius = Math.max(18, Math.round(Math.min(sheet.width, sheet.height) * 0.018));
-
-          sheet.pins.forEach((pin) => {
-            const cx = (pin.xPct / 100) * sheet.width;
-            const cy = (pin.yPct / 100) * sheet.height;
-            const colorMeta = getColorMeta(pin.color);
-
-            // Schaduw
-            ctx.save();
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-            ctx.shadowBlur = pinRadius * 0.5;
-            ctx.shadowOffsetY = pinRadius * 0.15;
-
-            // Pijl-puntje onderaan
-            const circleCenterY = cy - pinRadius * 1.25;
-            ctx.fillStyle = colorMeta.hex;
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.lineTo(cx - pinRadius * 0.55, circleCenterY + pinRadius * 0.55);
-            ctx.lineTo(cx + pinRadius * 0.55, circleCenterY + pinRadius * 0.55);
-            ctx.closePath();
-            ctx.fill();
-
-            // Ronde badge
-            ctx.beginPath();
-            ctx.arc(cx, circleCenterY, pinRadius, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-
-            // Witte rand
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = Math.max(2.5, pinRadius * 0.14);
-            ctx.beginPath();
-            ctx.arc(cx, circleCenterY, pinRadius, 0, Math.PI * 2);
-            ctx.stroke();
-
-            // Pin nummer
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `bold ${Math.round(pinRadius * 1.05)}px Inter, Arial, sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(String(pin.number), cx, circleCenterY + 1);
-          });
-
-          resolve(canvas.toDataURL('image/jpeg', 0.88));
-        };
-        img.src = sheet.imageDataUrl;
-      });
-    }
-
-    function getImageDimensions(dataUrl) {
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = () => resolve({ width: img.width, height: img.height });
-        img.src = dataUrl;
-      });
-    }
-
+    // Generate PDF Report
     async function exportPdfReport() {
-      if (state.sheets.length === 0) {
-        showToast('Voeg eerst een plattegrond toe om een PDF te maken');
+      if (!window.jspdf || state.sheets.length === 0) {
+        showToast('No floorplans to export');
         return;
       }
-      if (!window.jspdf || !window.jspdf.jsPDF) {
-        showToast('PDF-generator niet geladen');
-        return;
-      }
-
-      showLoading('PDF-rapport genereren...', 'Plattegronden, pins en foto\'s worden opgemaakt');
-
+      setLoading(true, 'Generating PDF report...');
       try {
         const { jsPDF } = window.jspdf;
-        // Start in A4 staand (portrait) voor een overzichtelijk rapport
         const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-        const pageWidth = doc.internal.pageSize.getWidth();   // 210mm
-        const pageHeight = doc.internal.pageSize.getHeight(); // 297mm
+        const pageW = doc.internal.pageSize.getWidth();
+        const pageH = doc.internal.pageSize.getHeight();
         const margin = 14;
-        const contentWidth = pageWidth - margin * 2;
-
-        const dateFormatted = new Date().toLocaleDateString('nl-NL', {
-          day: '2-digit', month: 'long', year: 'numeric'
-        });
 
         for (let sIdx = 0; sIdx < state.sheets.length; sIdx++) {
           const sheet = state.sheets[sIdx];
           if (sIdx > 0) doc.addPage();
 
-          // --- HEADER BALK PER BLAD ---
-          doc.setFillColor(15, 23, 42); // Slate-900
-          doc.rect(0, 0, pageWidth, 26, 'F');
-
+          // Header
+          doc.setFillColor(15, 23, 42);
+          doc.rect(0, 0, pageW, 22, 'F');
           doc.setTextColor(255, 255, 255);
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(14);
-          doc.text(state.projectTitle || 'Locatieschouw Rapport', margin, 11);
-
+          doc.setFontSize(13);
+          doc.text(state.projectTitle, margin, 10);
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(9.5);
-          doc.setTextColor(148, 163, 184);
-          doc.text(`Blad ${sIdx + 1}/${state.sheets.length}: ${sheet.name}  •  Datum: ${dateFormatted}`, margin, 19);
+          doc.text(`Sheet: ${sheet.name}`, margin, 16.5);
 
-          // --- OVERZICHTSPLATTEGROND MET INGETEKENDE PINS ---
-          showLoading(
-            `PDF-rapport opmaken (${sIdx + 1}/${state.sheets.length})`,
-            `Plattegrond "${sheet.name}" met pins renderen...`
-          );
-          const annotatedDataUrl = await renderAnnotatedFloorplanDataUrl(sheet);
+          // Draw floorplan with pins on offscreen canvas
+          const canvas = document.createElement('canvas');
+          canvas.width = sheet.width;
+          canvas.height = sheet.height;
+          const ctx = canvas.getContext('2d');
 
-          const maxMapHeight = 145;
-          const imgRatio = sheet.width / sheet.height;
-          let drawW = contentWidth;
-          let drawH = drawW / imgRatio;
-          if (drawH > maxMapHeight) {
-            drawH = maxMapHeight;
-            drawW = drawH * imgRatio;
-          }
-          const drawX = margin + (contentWidth - drawW) / 2;
-          const drawY = 32;
+          const img = await new Promise((res) => {
+            const i = new Image();
+            i.onload = () => res(i);
+            i.src = sheet.imageDataUrl;
+          });
+          ctx.drawImage(img, 0, 0, sheet.width, sheet.height);
 
-          doc.setDrawColor(203, 213, 225);
-          doc.setLineWidth(0.3);
-          doc.rect(drawX - 0.5, drawY - 0.5, drawW + 1, drawH + 1);
-          doc.addImage(annotatedDataUrl, 'JPEG', drawX, drawY, drawW, drawH);
+          sheet.pins.forEach((pin) => {
+            const cx = (pin.xPct / 100) * sheet.width;
+            const cy = (pin.yPct / 100) * sheet.height;
+            const hex = getColorHex(pin.color);
+            const mapLabel = getPinMapLabel(pin);
+            const fontSize = Math.max(18, Math.round(Math.min(sheet.width, sheet.height) * 0.017));
 
-          // --- DETAILKAARTEN PER PIN ONDER DE PLATTEGROND (EN OP VERVOLGPAGINA'S) ---
-          let cursorY = drawY + drawH + 10;
+            ctx.font = `bold ${fontSize}px sans-serif`;
+            if (mapLabel.isPill) {
+              const textW = ctx.measureText(mapLabel.text).width;
+              const pillH = Math.round(fontSize * 2);
+              const pillW = Math.max(pillH, Math.round(textW + fontSize * 1.5));
+              const top = cy - pillH * 1.3;
+              const left = cx - pillW / 2;
 
-          if (sheet.pins.length === 0) {
-            doc.setTextColor(100, 116, 139);
-            doc.setFontSize(10);
-            doc.text('Geen pins geplaatst op deze plattegrond.', margin, cursorY);
-            continue;
-          }
+              ctx.fillStyle = hex;
+              ctx.beginPath();
+              ctx.moveTo(cx, cy);
+              ctx.lineTo(cx - fontSize * 0.5, top + pillH - 1);
+              ctx.lineTo(cx + fontSize * 0.5, top + pillH - 1);
+              ctx.closePath();
+              ctx.fill();
 
-          doc.setTextColor(15, 23, 42);
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(11);
-          doc.text(`Overzicht locatiepunten (${sheet.pins.length})`, margin, cursorY);
-          cursorY += 6;
+              ctx.beginPath();
+              ctx.roundRect(left, top, pillW, pillH, pillH / 2);
+              ctx.fill();
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 3;
+              ctx.stroke();
 
+              ctx.fillStyle = '#ffffff';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(mapLabel.text, cx, top + pillH / 2);
+            } else {
+              const r = Math.max(18, Math.round(Math.min(sheet.width, sheet.height) * 0.018));
+              const centerY = cy - r * 1.25;
+              ctx.fillStyle = hex;
+              ctx.beginPath();
+              ctx.arc(cx, centerY, r, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 3;
+              ctx.stroke();
+
+              ctx.fillStyle = '#ffffff';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(String(pin.number), cx, centerY);
+            }
+          });
+
+          const annotatedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+          const availW = pageW - margin * 2;
+          const availH = 115;
+          const ratio = Math.min(availW / sheet.width, availH / sheet.height);
+          const drawW = sheet.width * ratio;
+          const drawH = sheet.height * ratio;
+          doc.addImage(annotatedDataUrl, 'JPEG', margin + (availW - drawW) / 2, 27, drawW, drawH);
+
+          // Detail overview of pins below the map
+          let cursorY = 27 + drawH + 10;
           const sortedPins = [...sheet.pins].sort((a, b) => a.number - b.number);
 
           for (const pin of sortedPins) {
-            const colorMeta = getColorMeta(pin.color);
-            const notesText = pin.notes && pin.notes.trim() ? pin.notes.trim() : 'Geen aanvullende notities.';
-            const splitNotes = doc.splitTextToSize(notesText, contentWidth - 18);
-            const textBlockHeight = Math.max(12, splitNotes.length * 4.5 + 10);
-
-            // Bereken benodigde hoogte voor de foto's van deze pin (2 foto's naast elkaar per rij)
-            const photos = pin.photos || [];
-            const photoCols = 2;
-            const photoGap = 4;
-            const photoCellW = (contentWidth - 14 - photoGap) / photoCols;
-            const photoCellH = photoCellW * 0.72;
-            const photoRows = Math.ceil(photos.length / photoCols);
-            const photosBlockHeight = photoRows > 0 ? photoRows * (photoCellH + photoGap) + 2 : 0;
-
-            const totalCardHeight = textBlockHeight + photosBlockHeight + 6;
-
-            // Nieuwe pagina toevoegen als deze pin-kaart niet meer past
-            if (cursorY + totalCardHeight > pageHeight - 14) {
+            if (cursorY > pageH - 45) {
               doc.addPage();
-              cursorY = 16;
+              cursorY = 18;
             }
 
-            // Achtergrondkaart
-            doc.setFillColor(248, 250, 252);
-            doc.setDrawColor(226, 232, 240);
-            doc.roundedRect(margin, cursorY, contentWidth, totalCardHeight, 2.5, 2.5, 'FD');
-
-            // Gekleurde nummer-badge
-            doc.setFillColor(colorMeta.hex);
-            doc.circle(margin + 7, cursorY + 7, 4, 'F');
-            doc.setTextColor(255, 255, 255);
-            doc.setFont('helvetica', 'bold');
-            doc.setFontSize(9);
-            doc.text(String(pin.number), margin + 7, cursorY + 8.1, { align: 'center' });
-
-            // Pin Titel
             doc.setTextColor(15, 23, 42);
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(10.5);
-            doc.text(pin.title || `Locatiepunt #${pin.number}`, margin + 14, cursorY + 8);
+            doc.setFontSize(11);
+            doc.text(`${getPinDisplayName(pin)} (#${pin.number})`, margin, cursorY);
+            cursorY += 5;
 
-            // Notities
-            doc.setTextColor(51, 65, 85);
-            doc.setFont('helvetica', 'normal');
-            doc.setFontSize(9);
-            doc.text(splitNotes, margin + 14, cursorY + 13.5);
-
-            // Foto's grid
-            let photoStartY = cursorY + textBlockHeight + 2;
-            for (let pIdx = 0; pIdx < photos.length; pIdx++) {
-              const col = pIdx % photoCols;
-              const row = Math.floor(pIdx / photoCols);
-              const px = margin + 14 + col * (photoCellW + photoGap);
-              const py = photoStartY + row * (photoCellH + photoGap);
-
-              const dims = await getImageDimensions(photos[pIdx].dataUrl);
-              const pRatio = dims.width / dims.height;
-              let fitW = photoCellW;
-              let fitH = fitW / pRatio;
-              if (fitH > photoCellH) {
-                fitH = photoCellH;
-                fitW = fitH * pRatio;
-              }
-              const offsetX = px + (photoCellW - fitW) / 2;
-              const offsetY = py + (photoCellH - fitH) / 2;
-
-              doc.setFillColor(226, 232, 240);
-              doc.rect(px, py, photoCellW, photoCellH, 'F');
-              doc.addImage(photos[pIdx].dataUrl, 'JPEG', offsetX, offsetY, fitW, fitH);
+            if (pin.notes) {
+              doc.setFont('helvetica', 'normal');
+              doc.setFontSize(9.5);
+              doc.setTextColor(71, 85, 105);
+              const lines = doc.splitTextToSize(pin.notes, availW);
+              doc.text(lines, margin, cursorY);
+              cursorY += lines.length * 4.5 + 2;
             }
 
-            cursorY += totalCardHeight + 5;
+            if (pin.photos && pin.photos.length > 0) {
+              let photoX = margin;
+              const thumbW = 56;
+              const thumbH = 42;
+              for (const photo of pin.photos) {
+                if (photoX + thumbW > pageW - margin) {
+                  photoX = margin;
+                  cursorY += thumbH + 4;
+                }
+                if (cursorY + thumbH > pageH - 14) {
+                  doc.addPage();
+                  cursorY = 18;
+                  photoX = margin;
+                }
+                doc.addImage(photo.dataUrl, 'JPEG', photoX, cursorY, thumbW, thumbH);
+                photoX += thumbW + 4;
+              }
+              cursorY += thumbH + 8;
+            } else {
+              cursorY += 4;
+            }
           }
         }
 
-        // Paginanummers onderaan elke pagina
-        const totalPdfPages = doc.internal.getNumberOfPages();
-        for (let i = 1; i <= totalPdfPages; i++) {
-          doc.setPage(i);
-          doc.setFontSize(8);
-          doc.setTextColor(148, 163, 184);
-          doc.text(`Gegenereerd met LocatieSchouw — Pagina ${i} van ${totalPdfPages}`, pageWidth / 2, pageHeight - 6, { align: 'center' });
-        }
-
-        const safeTitle = (state.projectTitle || 'Locatieschouw')
-          .replace(/[^a-z0-9\-_ ]/gi, '')
-          .trim()
-          .replace(/\s+/g, '_');
-        const dateStr = new Date().toISOString().slice(0, 10);
-        doc.save(`${safeTitle}_Rapport_${dateStr}.pdf`);
-
-        document.getElementById('projectModal').classList.add('hidden');
-        showToast('PDF-rapport gedownload!');
+        const safeTitle = (state.projectTitle || 'SiteSurvey').replace(/[^a-zA-Z0-9_-]/g, '_');
+        doc.save(`${safeTitle}_Report.pdf`);
+        showToast('PDF report downloaded');
       } catch (err) {
-        console.error('Fout bij PDF genereren:', err);
-        showToast('Kon PDF-rapport niet genereren');
+        console.error(err);
+        showToast('Error generating PDF');
       } finally {
-        hideLoading();
+        setLoading(false);
       }
     }
 
-    function triggerDownload(blob, filename) {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-    }
-
-    function escapeHtml(str) {
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-    }
-
-    // ==================== EVENT LISTENERS KOPPELEN ====================
-
-    function bindEvents() {
-      // Projectnaam aanpassen
+    // Bind event listeners
+    function initEvents() {
       document.getElementById('projectTitleInput').addEventListener('input', (e) => {
         state.projectTitle = e.target.value;
         scheduleAutoSave();
       });
 
-      // Bestanden uploaden knoppen
-      const triggerFloorplanInput = () => {
-        const input = document.getElementById('inputFloorplanFiles');
-        input.value = '';
-        input.click();
-      };
-      document.getElementById('btnAddFloorplanHeader').addEventListener('click', triggerFloorplanInput);
-      document.getElementById('btnStartUpload').addEventListener('click', triggerFloorplanInput);
-      document.getElementById('inputFloorplanFiles').addEventListener('change', (e) => {
-        handleFloorplanUpload(e.target.files);
+      document.getElementById('btnAddSheet').addEventListener('click', () => {
+        document.getElementById('sheetFileInput').click();
+      });
+      document.getElementById('btnEmptyUpload').addEventListener('click', () => {
+        document.getElementById('sheetFileInput').click();
+      });
+      document.getElementById('sheetFileInput').addEventListener('change', (e) => {
+        handleSheetFilesUpload(e.target.files);
+        e.target.value = '';
       });
 
-      // Demo laden
       document.getElementById('btnLoadDemo').addEventListener('click', loadDemoFloorplan);
 
-      // Zoom-knoppen
-      document.getElementById('btnZoomIn').addEventListener('click', () => {
-        const rect = mapStage.getBoundingClientRect();
-        zoomAtPoint(1.3, rect.left + rect.width / 2, rect.top + rect.height / 2);
-      });
-      document.getElementById('btnZoomOut').addEventListener('click', () => {
-        const rect = mapStage.getBoundingClientRect();
-        zoomAtPoint(0.75, rect.left + rect.width / 2, rect.top + rect.height / 2);
-      });
-      document.getElementById('btnZoomReset').addEventListener('click', fitFloorplanToScreen);
-
-      // Pin plaatsen modus toggle
-      document.getElementById('btnTogglePlacePin').addEventListener('click', () => {
-        if (state.interactionMode === 'place_pin') {
-          setInteractionMode('view');
-        } else {
-          setInteractionMode('place_pin');
-        }
+      document.getElementById('btnPlacePinMode').addEventListener('click', () => {
+        closePinDrawer();
+        setInteractionMode(state.interactionMode === 'place_pin' ? 'view' : 'place_pin');
       });
 
       document.getElementById('btnCancelMode').addEventListener('click', () => {
-        const wasMoving = state.interactionMode === 'move_pin';
         setInteractionMode('view');
-        if (wasMoving && state.selectedPinId) {
-          openPinDrawer(state.selectedPinId);
-        }
       });
 
-      // Pin detail drawer knoppen
-      document.getElementById('btnCloseDrawer').addEventListener('click', () => closePinDrawer());
-
-      document.getElementById('btnMovePin').addEventListener('click', () => {
-        if (state.selectedPinId) {
-          setInteractionMode('move_pin');
-        }
+      // Zoom controls
+      document.getElementById('btnZoomIn').addEventListener('click', () => {
+        const vp = document.getElementById('viewportArea');
+        zoomAtPoint(vp.clientWidth / 2, vp.clientHeight / 2, 1.3);
       });
+      document.getElementById('btnZoomOut').addEventListener('click', () => {
+        const vp = document.getElementById('viewportArea');
+        zoomAtPoint(vp.clientWidth / 2, vp.clientHeight / 2, 0.77);
+      });
+      document.getElementById('btnZoomReset').addEventListener('click', () => {
+        fitMapToViewport();
+        renderPins();
+      });
+
+      // Pin detail drawer
+      document.getElementById('btnCloseDrawer').addEventListener('click', closePinDrawer);
 
       document.getElementById('pinTitleInput').addEventListener('input', (e) => {
         const pin = getSelectedPin();
         if (!pin) return;
         pin.title = e.target.value;
-        document.getElementById('drawerPinHeaderTitle').textContent = pin.title || `Locatiepunt #${pin.number}`;
+        document.getElementById('drawerPinHeaderTitle').textContent = getPinDisplayName(pin);
+        renderPins();
         scheduleAutoSave();
+      });
+
+      document.querySelectorAll('.label-mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pin = getSelectedPin();
+          if (!pin) return;
+          const mode = btn.getAttribute('data-label-mode');
+          pin.labelMode = mode;
+          updateLabelModeButtons(mode);
+          renderPins();
+          scheduleAutoSave();
+        });
       });
 
       document.getElementById('pinNotesInput').addEventListener('input', (e) => {
@@ -2204,85 +2360,66 @@
         scheduleAutoSave();
       });
 
-      // Foto maken & bibliotheek
       document.getElementById('btnTakePhoto').addEventListener('click', () => {
-        const input = document.getElementById('inputCameraCapture');
-        input.value = '';
-        input.click();
+        document.getElementById('cameraPhotoInput').click();
       });
-      document.getElementById('inputCameraCapture').addEventListener('change', (e) => {
+      document.getElementById('cameraPhotoInput').addEventListener('change', (e) => {
         handlePinPhotosUpload(e.target.files);
+        e.target.value = '';
       });
 
       document.getElementById('btnChoosePhotos').addEventListener('click', () => {
-        const input = document.getElementById('inputGallerySelect');
-        input.value = '';
-        input.click();
+        document.getElementById('libraryPhotoInput').click();
       });
-      document.getElementById('inputGallerySelect').addEventListener('change', (e) => {
+      document.getElementById('libraryPhotoInput').addEventListener('change', (e) => {
         handlePinPhotosUpload(e.target.files);
+        e.target.value = '';
       });
 
-      // Pin verwijderen
+      document.getElementById('btnMovePin').addEventListener('click', () => {
+        document.getElementById('pinDetailDrawer').classList.add('hidden');
+        setInteractionMode('move_pin');
+      });
+
       document.getElementById('btnDeletePin').addEventListener('click', async () => {
         const pin = getSelectedPin();
         const sheet = getActiveSheet();
         if (!pin || !sheet) return;
-
-        const confirmed = await showConfirm(
-          `Pin #${pin.number} verwijderen?`,
-          `Weet je zeker dat je "${pin.title || 'dit punt'}" inclusief alle bijbehorende foto's wilt verwijderen?`
+        const ok = await showConfirm(
+          `Delete "${getPinDisplayName(pin)}"?`,
+          'This pin and all attached photos will be removed.'
         );
-        if (!confirmed) return;
-
+        if (!ok) return;
         sheet.pins = sheet.pins.filter((p) => p.id !== pin.id);
         closePinDrawer();
-        renderPins();
         scheduleAutoSave();
-        showToast(`Pin #${pin.number} verwijderd`);
+        showToast('Pin deleted');
       });
 
-      // Lightbox knoppen
-      document.getElementById('btnLightboxClose').addEventListener('click', closeLightbox);
-      document.getElementById('btnLightboxDelete').addEventListener('click', () => {
-        const pin = getSelectedPin();
-        if (!pin || !state.lightboxPhotoId) return;
-        pin.photos = pin.photos.filter((p) => p.id !== state.lightboxPhotoId);
-        closeLightbox();
-        renderPinPhotos(pin);
-        renderPins();
-        scheduleAutoSave();
-        showToast('Foto verwijderd');
-      });
-
-      // Lijst van alle pins op dit blad
+      // Overview modal
       document.getElementById('btnOpenPinList').addEventListener('click', () => {
         const sheet = getActiveSheet();
-        const container = document.getElementById('pinListItems');
+        const container = document.getElementById('pinListContainer');
         container.innerHTML = '';
 
         if (!sheet || sheet.pins.length === 0) {
-          container.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Nog geen pins geplaatst op dit blad.</p>`;
+          container.innerHTML = '<p style="color:var(--text-muted); text-align:center; padding:16px;">No pins placed on this sheet yet.</p>';
         } else {
           const sorted = [...sheet.pins].sort((a, b) => a.number - b.number);
           sorted.forEach((pin) => {
-            const colorMeta = getColorMeta(pin.color);
+            const photoLen = (pin.photos || []).length;
             const item = document.createElement('button');
             item.type = 'button';
-            item.className = 'w-full p-3 rounded-2xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 flex items-center justify-between gap-3 text-left transition';
+            item.className = 'pin-list-item';
             item.innerHTML = `
-              <div class="flex items-center gap-3 min-w-0">
-                <span class="w-8 h-8 rounded-full ${colorMeta.bg} text-white font-bold text-xs flex items-center justify-center shrink-0">
-                  ${pin.number}
-                </span>
-                <div class="min-w-0">
-                  <p class="text-sm font-bold text-white truncate">${escapeHtml(pin.title || `Locatiepunt #${pin.number}`)}</p>
-                  <p class="text-xs text-slate-400 truncate">${escapeHtml(pin.notes || 'Geen notities')}</p>
+              <div class="pin-list-left">
+                <span class="pin-list-badge" style="background:${getColorHex(pin.color)};">${pin.number}</span>
+                <div style="min-width:0;">
+                  <div style="font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(getPinDisplayName(pin))}</div>
+                  <div style="font-size:12px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pin.notes || 'No notes')}</div>
                 </div>
               </div>
-              <span class="text-xs font-semibold text-slate-300 bg-slate-900 px-2.5 py-1 rounded-lg shrink-0">
-                ${(pin.photos || []).length} foto's
-              </span>
+              <span style="font-size:12px; color:var(--text-muted); flex-shrink:0;">${photoLen} ${photoLen === 1 ? 'photo' : 'photos'}</span>
             `;
             item.addEventListener('click', () => {
               document.getElementById('pinListModal').classList.add('hidden');
@@ -2298,112 +2435,79 @@
         document.getElementById('pinListModal').classList.add('hidden');
       });
 
-      // Blad beheren (hernoemen / verwijderen)
-      document.getElementById('btnSheetOptions').addEventListener('click', () => {
-        const sheet = getActiveSheet();
-        if (!sheet) return;
-        document.getElementById('sheetRenameInput').value = sheet.name;
-        document.getElementById('sheetOptionsModal').classList.remove('hidden');
+      // Export & Save modal
+      document.getElementById('btnOpenExportModal').addEventListener('click', () => {
+        document.getElementById('exportModal').classList.remove('hidden');
+      });
+      document.getElementById('btnCloseExportModal').addEventListener('click', () => {
+        document.getElementById('exportModal').classList.add('hidden');
       });
 
-      document.getElementById('btnCloseSheetOptions').addEventListener('click', () => {
-        document.getElementById('sheetOptionsModal').classList.add('hidden');
+      document.getElementById('btnExportPdf').addEventListener('click', () => {
+        document.getElementById('exportModal').classList.add('hidden');
+        exportPdfReport();
       });
 
-      document.getElementById('btnSaveSheetName').addEventListener('click', () => {
-        const sheet = getActiveSheet();
-        const newName = document.getElementById('sheetRenameInput').value.trim();
-        if (sheet && newName) {
-          sheet.name = newName;
-          renderSheetTabs();
-          scheduleAutoSave();
-          showToast('Bladnaam bijgewerkt');
-        }
-        document.getElementById('sheetOptionsModal').classList.add('hidden');
+      document.getElementById('btnExportZip').addEventListener('click', () => {
+        document.getElementById('exportModal').classList.add('hidden');
+        exportProjectZip();
       });
 
-      document.getElementById('btnDeleteSheet').addEventListener('click', async () => {
-        const sheet = getActiveSheet();
-        if (!sheet) return;
-        document.getElementById('sheetOptionsModal').classList.add('hidden');
+      document.getElementById('btnImportZip').addEventListener('click', () => {
+        document.getElementById('exportModal').classList.add('hidden');
+        document.getElementById('zipFileInput').click();
+      });
+      document.getElementById('btnEmptyImportZip').addEventListener('click', () => {
+        document.getElementById('zipFileInput').click();
+      });
+      document.getElementById('zipFileInput').addEventListener('change', (e) => {
+        if (e.target.files[0]) importProjectZip(e.target.files[0]);
+        e.target.value = '';
+      });
 
-        const confirmed = await showConfirm(
-          `Blad "${sheet.name}" verwijderen?`,
-          'Deze plattegrond en alle bijbehorende pins en foto\'s op dit blad worden verwijderd.'
-        );
-        if (!confirmed) return;
-
-        state.sheets = state.sheets.filter((s) => s.id !== sheet.id);
-        state.activeSheetId = state.sheets.length > 0 ? state.sheets[0].id : null;
-        state.selectedPinId = null;
-        renderApp(true);
+      document.getElementById('btnResetProject').addEventListener('click', async () => {
+        document.getElementById('exportModal').classList.add('hidden');
+        const ok = await showConfirm('Start new empty project?', 'All current floorplans and pins will be cleared.');
+        if (!ok) return;
+        state = {
+          projectTitle: 'New Site Survey',
+          sheets: [],
+          activeSheetId: null,
+          selectedPinId: null,
+          interactionMode: 'view',
+          lightboxPhotoId: null
+        };
+        closePinDrawer();
+        renderAll(true);
         scheduleAutoSave();
-        showToast('Blad verwijderd');
       });
 
-      // Project Modal (Opslaan, ZIP, PDF, Nieuw)
-      document.getElementById('btnOpenMenu').addEventListener('click', () => {
-        document.getElementById('projectModal').classList.remove('hidden');
+      // Lightbox
+      document.getElementById('btnCloseLightbox').addEventListener('click', () => {
+        document.getElementById('photoLightbox').classList.add('hidden');
       });
-      document.getElementById('btnCloseProjectModal').addEventListener('click', () => {
-        document.getElementById('projectModal').classList.add('hidden');
-      });
-
-      document.getElementById('btnExportPdf').addEventListener('click', exportPdfReport);
-      document.getElementById('btnExportZip').addEventListener('click', exportProjectZip);
-
-      const triggerZipImport = () => {
-        const input = document.getElementById('inputLoadZip');
-        input.value = '';
-        input.click();
-      };
-      document.getElementById('btnImportZipModal').addEventListener('click', triggerZipImport);
-      document.getElementById('btnStartLoadZip').addEventListener('click', triggerZipImport);
-      document.getElementById('inputLoadZip').addEventListener('change', (e) => {
-        if (e.target.files && e.target.files[0]) {
-          importProjectZip(e.target.files[0]);
-        }
-      });
-
-      document.getElementById('btnNewProject').addEventListener('click', async () => {
-        document.getElementById('projectModal').classList.add('hidden');
-        const confirmed = await showConfirm(
-          'Nieuw leeg project starten?',
-          'Alle huidige plattegronden en foto\'s in het geheugen worden gewist. Zorg dat je eerst een .zip of PDF hebt opgeslagen als je deze wilt bewaren.'
-        );
-        if (!confirmed) return;
-
-        state.projectTitle = 'Nieuwe Locatieschouw';
-        document.getElementById('projectTitleInput').value = state.projectTitle;
-        state.sheets = [];
-        state.activeSheetId = null;
-        state.selectedPinId = null;
-        setInteractionMode('view');
-        renderApp(true);
-        await saveProjectToDB();
-        showToast('Nieuw project gestart');
-      });
-
-      // Herbereken zoom bij kantelen van scherm (portrait/landscape op iPhone)
-      window.addEventListener('resize', () => {
-        if (getActiveSheet()) {
-          applyTransform();
-        }
+      document.getElementById('btnDownloadSinglePhoto').addEventListener('click', () => {
+        const pin = getSelectedPin();
+        if (!pin) return;
+        const photo = (pin.photos || []).find((p) => p.id === state.lightboxPhotoId);
+        if (!photo) return;
+        const a = document.createElement('a');
+        a.href = photo.dataUrl;
+        const safeName = getPinDisplayName(pin).replace(/[^a-zA-Z0-9_-]/g, '_');
+        a.download = `${safeName}.jpg`;
+        a.click();
       });
     }
 
-    // ==================== INITIALISATIE BIJ OPSTARTEN ====================
-
+    // Initialize
     window.addEventListener('DOMContentLoaded', async () => {
-      lucide.createIcons();
-      bindEvents();
-
-      const hasSavedProject = await loadProjectFromDB();
-      renderApp(true);
-
-      if (hasSavedProject) {
-        showToast('Eerdere sessie offline hersteld');
+      initEvents();
+      setupViewportGestures();
+      const saved = await loadFromIndexedDB();
+      if (saved && Array.isArray(saved.sheets) && saved.sheets.length > 0) {
+        state = saved;
       }
+      renderAll(true);
     });
   </script>
 </body>

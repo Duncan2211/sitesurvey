@@ -285,6 +285,23 @@
       color: #fca5a5;
     }
 
+    .sheet-tab-edit {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      color: #93c5fd;
+      font-size: 12px;
+      margin-left: 2px;
+    }
+
+    .sheet-tab-edit:hover {
+      background-color: rgba(59, 130, 246, 0.25);
+      color: #ffffff;
+    }
+
     .add-sheet-btn {
       display: inline-flex;
       align-items: center;
@@ -349,6 +366,53 @@
 
     .map-pin-marker.selected {
       z-index: 25;
+    }
+
+    /* Cluster chooser popover when tapping overlapping pins */
+    .cluster-popover {
+      position: fixed;
+      z-index: 55;
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 8px;
+      min-width: 210px;
+      max-width: 280px;
+      box-shadow: 0 18px 36px rgba(0, 0, 0, 0.75);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .cluster-popover-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 4px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .cluster-popover-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background-color: var(--bg-card);
+      border: 1px solid transparent;
+      text-align: left;
+      width: 100%;
+    }
+
+    .cluster-popover-item:hover {
+      border-color: var(--accent-blue);
+      background-color: #263349;
     }
 
     .pin-pill {
@@ -1006,6 +1070,7 @@
         <button id="btnZoomIn" type="button" class="zoom-btn" aria-label="Zoom in">+</button>
         <button id="btnZoomOut" type="button" class="zoom-btn" aria-label="Zoom out">−</button>
         <button id="btnZoomReset" type="button" class="zoom-btn" aria-label="Fit to screen" style="font-size:13px;">Fit</button>
+        <button id="btnRotateSheet" type="button" class="zoom-btn" aria-label="Rotate 90°" title="Rotate floorplan 90°">↻</button>
       </div>
 
       <!-- Map + pins container -->
@@ -1143,7 +1208,30 @@
         <h3 style="font-size:17px; font-weight:800;">Pins on this sheet</h3>
         <button id="btnClosePinList" type="button" class="btn-icon" aria-label="Close">✕</button>
       </div>
+      <div style="padding:12px 18px 0;">
+        <input id="pinSearchInput" class="text-input" type="search" placeholder="Search by pin name, #number, or notes..." style="padding:10px 13px; font-size:14px;" />
+      </div>
       <div id="pinListContainer" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Rename floorplan tab -->
+  <div id="renameSheetModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:380px;">
+      <div class="modal-header">
+        <h3 style="font-size:16px; font-weight:800;">Rename Floorplan</h3>
+        <button id="btnCloseRenameSheet" type="button" class="btn-icon" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div>
+          <label for="renameSheetInput" class="field-label">Sheet / Level Name</label>
+          <input id="renameSheetInput" class="text-input" type="text" placeholder="e.g. Ground Floor, 1st Floor E-Plan..." />
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:4px;">
+          <button id="btnCancelRenameSheet" type="button" class="btn btn-secondary">Cancel</button>
+          <button id="btnSaveRenameSheet" type="button" class="btn btn-primary">Save Name</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1218,6 +1306,9 @@
       <img id="lightboxImage" alt="Enlarged photo" />
     </div>
   </div>
+
+  <!-- Popover when tapping multiple overlapping pins on the map -->
+  <div id="clusterPopover" class="cluster-popover hidden" role="dialog" aria-label="Choose overlapping pin"></div>
 
   <!-- Hidden file inputs -->
   <input id="sheetFileInput" type="file" accept=".pdf,image/*" multiple class="hidden" />
@@ -1425,18 +1516,32 @@
         const tab = document.createElement('div');
         tab.className = `sheet-tab ${isActive ? 'active' : ''}`;
         tab.innerHTML = `
-          <span>${escapeHtml(sheet.name)}</span>
+          <span class="sheet-tab-title">${escapeHtml(sheet.name)}</span>
           <span class="sheet-tab-badge">${sheet.pins.length}</span>
-          <button type="button" class="sheet-tab-close" title="Delete sheet">×</button>
+          ${isActive ? '<button type="button" class="sheet-tab-edit" title="Rename sheet" aria-label="Rename sheet">✎</button>' : ''}
+          <button type="button" class="sheet-tab-close" title="Delete sheet" aria-label="Delete sheet">×</button>
         `;
 
         tab.addEventListener('click', (e) => {
-          if (e.target.classList.contains('sheet-tab-close')) return;
+          if (e.target.closest('.sheet-tab-close') || e.target.closest('.sheet-tab-edit')) return;
           closePinDrawer();
           state.activeSheetId = sheet.id;
           renderAll(true);
           scheduleAutoSave();
         });
+
+        tab.addEventListener('dblclick', (e) => {
+          if (e.target.closest('.sheet-tab-close')) return;
+          openRenameSheetModal(sheet.id);
+        });
+
+        const editBtn = tab.querySelector('.sheet-tab-edit');
+        if (editBtn) {
+          editBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openRenameSheetModal(sheet.id);
+          });
+        }
 
         tab.querySelector('.sheet-tab-close').addEventListener('click', async (e) => {
           e.stopPropagation();
@@ -1481,6 +1586,105 @@
       applyTransform();
     }
 
+    function focusOnPin(pin) {
+      const sheet = getActiveSheet();
+      const viewport = document.getElementById('viewportArea');
+      if (!sheet || !viewport || !pin) return;
+
+      const vw = viewport.clientWidth;
+      const vh = viewport.clientHeight;
+      const targetScale = Math.max(transform.scale, Math.min(2.2, (vw / sheet.width) * 2.2));
+      const pinPxX = (pin.xPct / 100) * sheet.width;
+      const pinPxY = (pin.yPct / 100) * sheet.height;
+
+      transform.scale = targetScale;
+      transform.x = vw / 2 - pinPxX * targetScale;
+      transform.y = vh * 0.36 - pinPxY * targetScale;
+      applyTransform();
+      renderPins();
+    }
+
+    async function rotateActiveSheet90() {
+      const sheet = getActiveSheet();
+      if (!sheet) return;
+
+      setLoading(true, 'Rotating floorplan 90°...');
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const i = new Image();
+          i.onload = () => resolve(i);
+          i.onerror = reject;
+          i.src = sheet.imageDataUrl;
+        });
+
+        const newW = sheet.height;
+        const newH = sheet.width;
+        const canvas = document.createElement('canvas');
+        canvas.width = newW;
+        canvas.height = newH;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+
+        ctx.translate(newW / 2, newH / 2);
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(img, -sheet.width / 2, -sheet.height / 2, sheet.width, sheet.height);
+
+        sheet.imageDataUrl = canvas.toDataURL('image/png');
+        sheet.width = newW;
+        sheet.height = newH;
+
+        // Rotate pin percentages 90° clockwise: (x, y) -> (100 - y, x)
+        sheet.pins.forEach((pin) => {
+          const oldX = pin.xPct;
+          const oldY = pin.yPct;
+          pin.xPct = Math.round((100 - oldY) * 10) / 10;
+          pin.yPct = Math.round(oldX * 10) / 10;
+        });
+
+        renderAll(true);
+        scheduleAutoSave();
+        showToast('Floorplan rotated 90°');
+      } catch (err) {
+        console.error(err);
+        showToast('Could not rotate floorplan');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    let renamingSheetId = null;
+    function openRenameSheetModal(sheetId) {
+      const sheet = state.sheets.find((s) => s.id === sheetId);
+      if (!sheet) return;
+      renamingSheetId = sheetId;
+      const input = document.getElementById('renameSheetInput');
+      input.value = sheet.name;
+      document.getElementById('renameSheetModal').classList.remove('hidden');
+      requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+      });
+    }
+
+    function closeRenameSheetModal() {
+      renamingSheetId = null;
+      document.getElementById('renameSheetModal').classList.add('hidden');
+    }
+
+    function saveRenamedSheet() {
+      if (!renamingSheetId) return;
+      const sheet = state.sheets.find((s) => s.id === renamingSheetId);
+      const val = document.getElementById('renameSheetInput').value.trim();
+      if (sheet && val.length > 0) {
+        sheet.name = val;
+        renderSheetsTabs();
+        scheduleAutoSave();
+        showToast('Floorplan renamed');
+      }
+      closeRenameSheetModal();
+    }
+
     function renderPins() {
       const layer = document.getElementById('pinsLayer');
       layer.innerHTML = '';
@@ -1501,6 +1705,7 @@
         marker.className = `map-pin-marker ${isSelected ? 'selected' : ''}`;
         marker.style.left = `${pin.xPct}%`;
         marker.style.top = `${pin.yPct}%`;
+        marker.dataset.pinId = pin.id;
 
         // Counter-scale so pins remain legible and tappable at any zoom level
         const invScale = Math.min(1.35, Math.max(0.65, 1 / Math.sqrt(transform.scale)));
@@ -1543,13 +1748,86 @@
         marker.addEventListener('click', (e) => {
           e.stopPropagation();
           if (state.interactionMode !== 'view') return;
-          openPinDrawer(pin.id);
+
+          // Detect other pins overlapping or within 38px on screen so none get trapped underneath
+          const clickedRect = marker.getBoundingClientRect();
+          const allMarkers = Array.from(layer.querySelectorAll('.map-pin-marker'));
+          const nearbyPins = [];
+
+          allMarkers.forEach((otherEl) => {
+            const r = otherEl.getBoundingClientRect();
+            const overlapX = Math.max(0, Math.min(clickedRect.right, r.right) - Math.max(clickedRect.left, r.left));
+            const overlapY = Math.max(0, Math.min(clickedRect.bottom, r.bottom) - Math.max(clickedRect.top, r.top));
+            const centerDist = Math.hypot(
+              (clickedRect.left + clickedRect.right) / 2 - (r.left + r.right) / 2,
+              (clickedRect.top + clickedRect.bottom) / 2 - (r.top + r.bottom) / 2
+            );
+            if ((overlapX > 6 && overlapY > 6) || centerDist < 38) {
+              const found = sheet.pins.find((p) => p.id === otherEl.dataset.pinId);
+              if (found) nearbyPins.push(found);
+            }
+          });
+
+          if (nearbyPins.length > 1) {
+            openClusterPopover(nearbyPins, e.clientX, e.clientY);
+          } else {
+            closeClusterPopover();
+            openPinDrawer(pin.id);
+          }
         });
 
         layer.appendChild(marker);
       });
 
       updateStats();
+    }
+
+    function openClusterPopover(pins, clientX, clientY) {
+      const pop = document.getElementById('clusterPopover');
+      const sorted = [...pins].sort((a, b) => a.number - b.number);
+      pop.innerHTML = `
+        <div class="cluster-popover-header">
+          <span>${sorted.length} pins here — choose one</span>
+          <button type="button" id="btnCloseClusterPop" style="color:var(--text-muted); font-size:14px; padding:0 4px;">✕</button>
+        </div>
+      `;
+
+      sorted.forEach((p) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cluster-popover-item';
+        const count = (p.photos || []).length;
+        btn.innerHTML = `
+          <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+            <span style="width:24px; height:24px; border-radius:50%; background:${getColorHex(p.color)}; color:#fff; font-size:11px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">${p.number}</span>
+            <span style="font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(getPinDisplayName(p))}</span>
+          </div>
+          <span style="font-size:11px; color:var(--text-muted); flex-shrink:0;">${count}📷</span>
+        `;
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          closeClusterPopover();
+          openPinDrawer(p.id);
+        });
+        pop.appendChild(btn);
+      });
+
+      pop.classList.remove('hidden');
+      const popRect = pop.getBoundingClientRect();
+      const left = Math.max(12, Math.min(window.innerWidth - popRect.width - 12, clientX - popRect.width / 2));
+      const top = Math.max(60, Math.min(window.innerHeight - popRect.height - 80, clientY - popRect.height - 12));
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+
+      document.getElementById('btnCloseClusterPop').onclick = (ev) => {
+        ev.stopPropagation();
+        closeClusterPopover();
+      };
+    }
+
+    function closeClusterPopover() {
+      const pop = document.getElementById('clusterPopover');
+      if (pop) pop.classList.add('hidden');
     }
 
     function updateMapPhotoToggleUI() {
@@ -1725,7 +2003,7 @@
     }
 
     // File processing (PDF & Images)
-    function compressImageFile(file, maxDim = 2400, quality = 0.92) {
+    function compressImageFile(file, maxDim = 2400, quality = 0.92, outputMime = 'image/jpeg') {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => {
@@ -1750,7 +2028,9 @@
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(img, 0, 0, w, h);
             resolve({
-              dataUrl: canvas.toDataURL('image/jpeg', quality),
+              dataUrl: outputMime === 'image/png'
+                ? canvas.toDataURL('image/png')
+                : canvas.toDataURL('image/jpeg', quality),
               width: w,
               height: h
             });
@@ -1765,7 +2045,7 @@
 
     async function handleSheetFilesUpload(fileList) {
       if (!fileList || fileList.length === 0) return;
-      setLoading(true, 'Loading floorplan(s)...');
+      setLoading(true, 'Loading high-resolution floorplan(s)...');
 
       try {
         for (const file of Array.from(fileList)) {
@@ -1780,23 +2060,26 @@
             const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
 
             for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-              setLoading(true, `Rendering PDF page ${pageNum} of ${pdf.numPages}...`);
+              setLoading(true, `Rendering crisp PDF page ${pageNum} of ${pdf.numPages}...`);
               const page = await pdf.getPage(pageNum);
               const baseViewport = page.getViewport({ scale: 1.0 });
               const maxSide = Math.max(baseViewport.width, baseViewport.height);
-              const renderScale = Math.min(3.2, Math.max(2.0, 3400 / maxSide));
+              // Render up to 5000px on longest side (or up to 4.5x scale) for razor-sharp CAD text & lines
+              const renderScale = Math.min(4.5, Math.max(3.0, 5000 / maxSide));
               const viewport = page.getViewport({ scale: renderScale });
               const canvas = document.createElement('canvas');
               canvas.width = Math.round(viewport.width);
               canvas.height = Math.round(viewport.height);
               const ctx = canvas.getContext('2d');
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = 'high';
               await page.render({ canvasContext: ctx, viewport }).promise;
 
               const sheetName = pdf.numPages > 1 ? `${baseName} (p.${pageNum})` : baseName;
               const newSheet = {
                 id: generateId('sheet'),
                 name: sheetName,
-                imageDataUrl: canvas.toDataURL('image/jpeg', 0.94),
+                imageDataUrl: canvas.toDataURL('image/png'),
                 width: canvas.width,
                 height: canvas.height,
                 pins: []
@@ -1805,7 +2088,7 @@
               state.activeSheetId = newSheet.id;
             }
           } else if (file.type.startsWith('image/')) {
-            const compressed = await compressImageFile(file, 3600, 0.94);
+            const compressed = await compressImageFile(file, 4800, 0.96, 'image/png');
             const newSheet = {
               id: generateId('sheet'),
               name: baseName,
@@ -2062,62 +2345,64 @@
           const t1 = e.touches[0];
           const t2 = e.touches[1];
           const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-          const targetScale = Math.min(5, Math.max(0.15, gesture.initialScale * (dist / gesture.initialDist)));
+          const targetScale = gesture.initialScale * (dist / gesture.initialDist);
           const factor = targetScale / transform.scale;
           zoomAtPoint(gesture.midX, gesture.midY, factor);
         }
       }, { passive: true });
 
       viewport.addEventListener('touchend', (e) => {
-        if (gesture.isDragging && !gesture.moved && e.changedTouches.length === 1 && state.interactionMode !== 'view') {
-          const t = e.changedTouches[0];
-          handleMapTap(t.clientX, t.clientY);
-        }
-        if (e.touches.length === 0) {
+        if (gesture.isDragging && e.touches.length === 0) {
           gesture.isDragging = false;
+          if (!gesture.moved && state.interactionMode !== 'view' && e.changedTouches[0]) {
+            handleMapTap(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+          }
+        }
+        if (e.touches.length < 2) {
           gesture.isPinching = false;
         }
       });
     }
 
-    function zoomAtPoint(px, py, factor) {
-      const nextScale = Math.min(5, Math.max(0.15, transform.scale * factor));
+    function zoomAtPoint(mx, my, factor) {
+      const nextScale = Math.min(8, Math.max(0.15, transform.scale * factor));
       const actualFactor = nextScale / transform.scale;
-      transform.x = px - (px - transform.x) * actualFactor;
-      transform.y = py - (py - transform.y) * actualFactor;
+      transform.x = mx - (mx - transform.x) * actualFactor;
+      transform.y = my - (my - transform.y) * actualFactor;
       transform.scale = nextScale;
       applyTransform();
       renderPins();
     }
 
-    // Export to ZIP
+    // Export project as .ZIP
     async function exportProjectZip() {
       if (!window.JSZip) {
         showToast('ZIP library not loaded');
         return;
       }
-      setLoading(true, 'Packaging project as ZIP...');
+      setLoading(true, 'Creating project .ZIP...');
       try {
         const zip = new window.JSZip();
-        const exportData = {
+        const manifest = {
           projectTitle: state.projectTitle,
-          exportedAt: new Date().toISOString(),
+          activeSheetId: state.activeSheetId,
           sheets: []
         };
 
-        for (const sheet of state.sheets) {
-          const sheetFile = `sheets/${sheet.id}.jpg`;
-          zip.file(sheetFile, sheet.imageDataUrl.split(',')[1], { base64: true });
+        state.sheets.forEach((sheet, sIdx) => {
+          const sheetFile = `sheets/sheet_${sIdx + 1}.png`;
+          const sheetBase64 = sheet.imageDataUrl.split(',')[1];
+          zip.file(sheetFile, sheetBase64, { base64: true });
 
-          const cleanPins = [];
-          for (const pin of sheet.pins) {
-            const cleanPhotos = [];
-            for (const photo of (pin.photos || [])) {
-              const photoFile = `photos/${photo.id}.jpg`;
-              zip.file(photoFile, photo.dataUrl.split(',')[1], { base64: true });
-              cleanPhotos.push({ id: photo.id, file: photoFile, timestamp: photo.timestamp });
-            }
-            cleanPins.push({
+          const pinsMeta = sheet.pins.map((pin, pIdx) => {
+            const photosMeta = (pin.photos || []).map((photo, phIdx) => {
+              const photoFile = `photos/sheet_${sIdx + 1}_pin_${pIdx + 1}_photo_${phIdx + 1}.jpg`;
+              const photoBase64 = photo.dataUrl.split(',')[1];
+              zip.file(photoFile, photoBase64, { base64: true });
+              return { id: photo.id, file: photoFile, timestamp: photo.timestamp };
+            });
+
+            return {
               id: pin.id,
               number: pin.number,
               xPct: pin.xPct,
@@ -2126,21 +2411,21 @@
               labelMode: pin.labelMode || 'name',
               notes: pin.notes,
               color: pin.color,
-              photos: cleanPhotos
-            });
-          }
+              photos: photosMeta
+            };
+          });
 
-          exportData.sheets.push({
+          manifest.sheets.push({
             id: sheet.id,
             name: sheet.name,
             file: sheetFile,
             width: sheet.width,
             height: sheet.height,
-            pins: cleanPins
+            pins: pinsMeta
           });
-        }
+        });
 
-        zip.file('project.json', JSON.stringify(exportData, null, 2));
+        zip.file('project.json', JSON.stringify(manifest, null, 2));
         const blob = await zip.generateAsync({ type: 'blob' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -2149,90 +2434,104 @@
         a.download = `${safeTitle}.zip`;
         a.click();
         URL.revokeObjectURL(url);
-        showToast('ZIP file downloaded');
+        showToast('Project .ZIP saved');
       } catch (err) {
         console.error(err);
-        showToast('Error saving as ZIP');
+        showToast('Error saving .ZIP');
       } finally {
         setLoading(false);
       }
     }
 
-    // Import from ZIP
+    // Import project from .ZIP
     async function importProjectZip(file) {
-      if (!file || !window.JSZip) return;
-      setLoading(true, 'Opening project from ZIP...');
+      if (!window.JSZip) {
+        showToast('ZIP library not loaded');
+        return;
+      }
+      setLoading(true, 'Opening .ZIP project...');
       try {
         const zip = await window.JSZip.loadAsync(file);
-        const jsonFile = zip.file('project.json');
-        if (!jsonFile) throw new Error('No project.json found');
+        const jsonEntry = zip.file('project.json');
+        if (!jsonEntry) {
+          showToast('Invalid project file (project.json missing)');
+          return;
+        }
+        const manifest = JSON.parse(await jsonEntry.async('text'));
+        const loadedSheets = [];
 
-        const meta = JSON.parse(await jsonFile.async('string'));
-        const restoredSheets = [];
+        for (const sMeta of manifest.sheets || []) {
+          const imgEntry = zip.file(sMeta.file);
+          if (!imgEntry) continue;
+          const b64 = await imgEntry.async('base64');
+          const mime = sMeta.file.endsWith('.jpg') ? 'image/jpeg' : 'image/png';
+          const imageDataUrl = `data:${mime};base64,${b64}`;
 
-        for (const s of (meta.sheets || [])) {
-          const sheetZipObj = zip.file(s.file);
-          if (!sheetZipObj) continue;
-          const sheetB64 = await sheetZipObj.async('base64');
-          const restoredPins = [];
-
-          for (const p of (s.pins || [])) {
-            const restoredPhotos = [];
-            for (const ph of (p.photos || [])) {
-              const phObj = zip.file(ph.file);
-              if (!phObj) continue;
-              const phB64 = await phObj.async('base64');
-              restoredPhotos.push({
-                id: ph.id || generateId('photo'),
+          const loadedPins = [];
+          for (const pMeta of sMeta.pins || []) {
+            const loadedPhotos = [];
+            for (const phMeta of pMeta.photos || []) {
+              const phEntry = zip.file(phMeta.file);
+              if (!phEntry) continue;
+              const phB64 = await phEntry.async('base64');
+              loadedPhotos.push({
+                id: phMeta.id || generateId('photo'),
                 dataUrl: `data:image/jpeg;base64,${phB64}`,
-                timestamp: ph.timestamp || ''
+                timestamp: phMeta.timestamp || new Date().toISOString()
               });
             }
-            restoredPins.push({
-              id: p.id || generateId('pin'),
-              number: p.number,
-              xPct: p.xPct,
-              yPct: p.yPct,
-              title: p.title || '',
-              labelMode: p.labelMode || 'name',
-              notes: p.notes || '',
-              color: p.color || 'blue',
-              photos: restoredPhotos
+            loadedPins.push({
+              id: pMeta.id || generateId('pin'),
+              number: pMeta.number,
+              xPct: pMeta.xPct,
+              yPct: pMeta.yPct,
+              title: pMeta.title || '',
+              labelMode: pMeta.labelMode || 'name',
+              notes: pMeta.notes || '',
+              color: pMeta.color || 'blue',
+              photos: loadedPhotos
             });
           }
 
-          restoredSheets.push({
-            id: s.id || generateId('sheet'),
-            name: s.name || 'Floorplan',
-            imageDataUrl: `data:image/jpeg;base64,${sheetB64}`,
-            width: s.width || 1200,
-            height: s.height || 800,
-            pins: restoredPins
+          loadedSheets.push({
+            id: sMeta.id || generateId('sheet'),
+            name: sMeta.name || 'Floorplan',
+            imageDataUrl,
+            width: sMeta.width,
+            height: sMeta.height,
+            pins: loadedPins
           });
         }
 
-        state.projectTitle = meta.projectTitle || 'Imported Project';
-        state.sheets = restoredSheets;
-        state.activeSheetId = restoredSheets[0] ? restoredSheets[0].id : null;
+        state.projectTitle = manifest.projectTitle || 'Imported Project';
+        state.sheets = loadedSheets;
+        state.activeSheetId = loadedSheets[0] ? loadedSheets[0].id : null;
         closePinDrawer();
         renderAll(true);
         scheduleAutoSave();
-        showToast('Project loaded successfully');
+        showToast('Project loaded');
       } catch (err) {
         console.error(err);
-        showToast('Invalid project file');
+        showToast('Could not open .ZIP');
       } finally {
         setLoading(false);
       }
     }
 
-    // Generate PDF Report
+    // Export PDF report (floorplans with collision-free scaled photo previews + detailed breakdown below)
     async function exportPdfReport() {
-      if (!window.jspdf || state.sheets.length === 0) {
-        showToast('No floorplans to export');
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        showToast('PDF generator not loaded');
         return;
       }
-      const mapPhotoMode = document.getElementById('pdfMapPhotoMode')?.value || 'first';
+      if (state.sheets.length === 0) {
+        showToast('Add a floorplan first');
+        return;
+      }
+
+      const mapPhotoModeEl = document.getElementById('pdfMapPhotoMode');
+      const mapPhotoMode = mapPhotoModeEl ? mapPhotoModeEl.value : 'first';
+
       setLoading(true, 'Generating PDF report...');
       try {
         const { jsPDF } = window.jspdf;
@@ -2241,65 +2540,287 @@
         const pageH = doc.internal.pageSize.getHeight();
         const margin = 14;
 
-        const loadImg = (src) => new Promise((res) => {
-          const i = new Image();
-          i.onload = () => res(i);
-          i.onerror = () => res(null);
-          i.src = src;
+        const loadImg = (src) => new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = src;
         });
 
         for (let sIdx = 0; sIdx < state.sheets.length; sIdx++) {
-          const sheet = state.sheets[sIdx];
           if (sIdx > 0) doc.addPage();
+          const sheet = state.sheets[sIdx];
 
-          // Header
+          // Header banner
           doc.setFillColor(15, 23, 42);
-          doc.rect(0, 0, pageW, 22, 'F');
+          doc.rect(0, 0, pageW, 20, 'F');
           doc.setTextColor(255, 255, 255);
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(13);
-          doc.text(state.projectTitle, margin, 10);
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(9.5);
-          doc.text(`Sheet: ${sheet.name}`, margin, 16.5);
+          doc.text(`${state.projectTitle} — ${sheet.name}`, margin, 13);
 
-          // Draw floorplan with pins (and optional photo thumbnails) on offscreen canvas
+          // Render floorplan with pins + optional non-overlapping photo thumbnails
           const canvas = document.createElement('canvas');
           canvas.width = sheet.width;
           canvas.height = sheet.height;
           const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
 
-          const img = await loadImg(sheet.imageDataUrl);
-          if (img) ctx.drawImage(img, 0, 0, sheet.width, sheet.height);
+          const baseImg = await loadImg(sheet.imageDataUrl);
+          if (baseImg) {
+            ctx.drawImage(baseImg, 0, 0, sheet.width, sheet.height);
+          }
+
+          const minSheetDim = Math.min(sheet.width, sheet.height);
+          const baseRatio = mapPhotoMode === 'multi' ? 0.08 : 0.115;
+          const photoPins = sheet.pins.filter((p) => (p.photos || []).length > 0);
+          const photoScaleByPinId = {};
+
+          if (mapPhotoMode !== 'none' && photoPins.length > 0) {
+            const rawThumb = Math.max(84, Math.round(minSheetDim * baseRatio));
+            const maxThumbsCount = mapPhotoMode === 'multi' ? 3 : 1;
+            const rawStripW = maxThumbsCount * rawThumb + (maxThumbsCount - 1) * 7 + 12;
+            const rawStripH = rawThumb + 12;
+
+            for (const pA of photoPins) {
+              const ax = (pA.xPct / 100) * sheet.width;
+              const ay = (pA.yPct / 100) * sheet.height;
+              let minNormDist = Infinity;
+
+              for (const pB of photoPins) {
+                if (pA.id === pB.id) continue;
+                const bx = (pB.xPct / 100) * sheet.width;
+                const by = (pB.yPct / 100) * sheet.height;
+                const nx = Math.abs(ax - bx) / (rawStripW * 1.15);
+                const ny = Math.abs(ay - by) / (rawStripH * 1.35);
+                const normDist = Math.hypot(nx, ny);
+                if (normDist < minNormDist) minNormDist = normDist;
+              }
+
+              photoScaleByPinId[pA.id] = minNormDist < 1.35
+                ? Math.max(0.38, Math.min(1, minNormDist / 1.35))
+                : 1;
+            }
+          }
+
+          // First pass: calculate geometry of all pin markers and register their bounding boxes
+          const pinBoxes = [];
+          const photoBoxes = [];
+          const pinGeometry = new Map();
 
           for (const pin of sheet.pins) {
             const cx = (pin.xPct / 100) * sheet.width;
             const cy = (pin.yPct / 100) * sheet.height;
             const hex = getColorHex(pin.color);
             const mapLabel = getPinMapLabel(pin);
-            const fontSize = Math.max(18, Math.round(Math.min(sheet.width, sheet.height) * 0.017));
+            const fontSize = Math.max(18, Math.round(minSheetDim * 0.017));
 
             ctx.font = `bold ${fontSize}px sans-serif`;
             let badgeTopY = cy;
+            let badgeBottomY = cy;
+            let badgeLeftX = cx - fontSize;
+            let badgeRightX = cx + fontSize;
+            let pillW = 0;
+            let pillH = 0;
+            let r = 0;
 
             if (mapLabel.isPill) {
               const textW = ctx.measureText(mapLabel.text).width;
-              const pillH = Math.round(fontSize * 2);
-              const pillW = Math.max(pillH, Math.round(textW + fontSize * 1.5));
+              pillH = Math.round(fontSize * 2);
+              pillW = Math.max(pillH, Math.round(textW + fontSize * 1.5));
               const top = cy - pillH * 1.3;
               const left = cx - pillW / 2;
               badgeTopY = top;
+              badgeBottomY = cy;
+              badgeLeftX = left;
+              badgeRightX = left + pillW;
+            } else {
+              r = Math.max(18, Math.round(minSheetDim * 0.018));
+              const centerY = cy - r * 1.25;
+              badgeTopY = centerY - r;
+              badgeBottomY = cy;
+              badgeLeftX = cx - r;
+              badgeRightX = cx + r;
+            }
 
+            pinBoxes.push({
+              x: badgeLeftX - 8,
+              y: badgeTopY - 8,
+              w: (badgeRightX - badgeLeftX) + 16,
+              h: (badgeBottomY - badgeTopY) + 16
+            });
+
+            pinGeometry.set(pin.id, {
+              pin,
+              cx,
+              cy,
+              hex,
+              mapLabel,
+              fontSize,
+              pillW,
+              pillH,
+              r,
+              badgeTopY,
+              badgeBottomY,
+              badgeLeftX,
+              badgeRightX
+            });
+          }
+
+          const calcOverlap = (box, list) => {
+            let area = 0;
+            for (const other of list) {
+              const ix = Math.max(0, Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x));
+              const iy = Math.max(0, Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y));
+              area += ix * iy;
+            }
+            return area;
+          };
+
+          // Second pass: place photo thumbnail strips in the clearest spot around each pin (drawn BEFORE pins so pin names stay on top)
+          for (const pin of sheet.pins) {
+            const pinPhotos = pin.photos || [];
+            if (mapPhotoMode === 'none' || pinPhotos.length === 0) continue;
+
+            const geo = pinGeometry.get(pin.id);
+            const { cx, hex, badgeTopY, badgeBottomY, badgeLeftX, badgeRightX } = geo;
+            const maxThumbs = mapPhotoMode === 'multi' ? 3 : 1;
+            const subset = pinPhotos.slice(0, maxThumbs);
+            const proximityScale = photoScaleByPinId[pin.id] || 1;
+            const rawThumbSize = Math.max(84, Math.round(minSheetDim * baseRatio));
+            const thumbSize = Math.max(30, Math.round(rawThumbSize * proximityScale));
+            const gap = Math.max(3, Math.round(7 * proximityScale));
+            const pad = Math.max(3, Math.round(6 * proximityScale));
+            const stripW = subset.length * thumbSize + (subset.length - 1) * gap + pad * 2;
+            const stripH = thumbSize + pad * 2;
+            const d1 = Math.max(12, Math.round(16 * proximityScale));
+            const d2 = d1 + Math.round(stripH * 0.75);
+            const midY = (badgeTopY + badgeBottomY) / 2;
+
+            // 16 candidate positions around the pin (near ring + outer ring)
+            const candidates = [
+              { x: cx - stripW / 2, y: badgeTopY - stripH - d1 },
+              { x: badgeRightX + d1, y: badgeTopY - stripH * 0.5 },
+              { x: badgeLeftX - stripW - d1, y: badgeTopY - stripH * 0.5 },
+              { x: badgeRightX + d1, y: midY - stripH / 2 },
+              { x: badgeLeftX - stripW - d1, y: midY - stripH / 2 },
+              { x: cx - stripW / 2, y: badgeBottomY + d1 },
+              { x: badgeRightX + d1, y: badgeBottomY + d1 * 0.4 },
+              { x: badgeLeftX - stripW - d1, y: badgeBottomY + d1 * 0.4 },
+              { x: cx - stripW / 2, y: badgeTopY - stripH - d2 },
+              { x: badgeRightX + d2, y: badgeTopY - stripH },
+              { x: badgeLeftX - stripW - d2, y: badgeTopY - stripH },
+              { x: badgeRightX + d2, y: midY - stripH / 2 },
+              { x: badgeLeftX - stripW - d2, y: midY - stripH / 2 },
+              { x: cx - stripW / 2, y: badgeBottomY + d2 },
+              { x: badgeRightX + d2, y: badgeBottomY + d2 },
+              { x: badgeLeftX - stripW - d2, y: badgeBottomY + d2 }
+            ];
+
+            let bestBox = null;
+            let bestScore = Infinity;
+
+            for (let idx = 0; idx < candidates.length; idx++) {
+              const cand = candidates[idx];
+              const clampedX = Math.max(8, Math.min(sheet.width - stripW - 8, cand.x));
+              const clampedY = Math.max(8, Math.min(sheet.height - stripH - 8, cand.y));
+              const box = { x: clampedX, y: clampedY, w: stripW, h: stripH };
+              const pinOverlap = calcOverlap(box, pinBoxes);
+              const photoOverlap = calcOverlap(box, photoBoxes);
+              const shiftPenalty = (Math.abs(clampedX - cand.x) + Math.abs(clampedY - cand.y)) * 3;
+              // Strongly penalize overlapping any pin badge or another photo strip
+              const score = pinOverlap * 500 + photoOverlap * 200 + shiftPenalty + idx * 8;
+
+              if (score < bestScore) {
+                bestScore = score;
+                bestBox = box;
+              }
+              if (pinOverlap === 0 && photoOverlap === 0 && shiftPenalty === 0) break;
+            }
+
+            const stripX = bestBox.x;
+            const stripY = bestBox.y;
+            photoBoxes.push({ x: stripX - 4, y: stripY - 4, w: stripW + 8, h: stripH + 8 });
+
+            const anchorX = Math.max(stripX, Math.min(stripX + stripW, cx));
+            const anchorY = Math.max(stripY, Math.min(stripY + stripH, midY));
+            ctx.save();
+            ctx.strokeStyle = hex;
+            ctx.lineWidth = Math.max(2, Math.round(3 * proximityScale));
+            ctx.beginPath();
+            ctx.moveTo(cx, midY);
+            ctx.lineTo(anchorX, anchorY);
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.save();
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+            ctx.shadowBlur = 12;
+            ctx.shadowOffsetY = 4;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.roundRect(stripX, stripY, stripW, stripH, 10);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.strokeStyle = hex;
+            ctx.lineWidth = Math.max(2.5, Math.round(4 * proximityScale));
+            ctx.beginPath();
+            ctx.roundRect(stripX, stripY, stripW, stripH, 10);
+            ctx.stroke();
+
+            for (let pIdx = 0; pIdx < subset.length; pIdx++) {
+              const pImg = await loadImg(subset[pIdx].dataUrl);
+              if (!pImg) continue;
+              const tx = stripX + pad + pIdx * (thumbSize + gap);
+              const ty = stripY + pad;
+
+              const minSide = Math.min(pImg.width, pImg.height);
+              const sx = (pImg.width - minSide) / 2;
+              const sy = (pImg.height - minSide) / 2;
+
+              ctx.save();
+              ctx.beginPath();
+              ctx.roundRect(tx, ty, thumbSize, thumbSize, 7);
+              ctx.clip();
+              ctx.drawImage(pImg, sx, sy, minSide, minSide, tx, ty, thumbSize, thumbSize);
+              ctx.restore();
+            }
+
+            if (mapPhotoMode === 'multi' && pinPhotos.length > 3) {
+              const badgeText = `+${pinPhotos.length - 3}`;
+              ctx.font = `bold ${Math.max(13, Math.round(thumbSize * 0.24))}px sans-serif`;
+              const bw = ctx.measureText(badgeText).width + 12;
+              const bh = Math.max(20, Math.round(thumbSize * 0.3));
+              ctx.fillStyle = '#0f172a';
+              ctx.beginPath();
+              ctx.roundRect(stripX + stripW - bw - 4, stripY + stripH - bh - 4, bw, bh, 999);
+              ctx.fill();
+              ctx.fillStyle = '#ffffff';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(badgeText, stripX + stripW - bw / 2 - 4, stripY + stripH - bh / 2 - 4);
+            }
+          }
+
+          // Third pass: draw all pin badges/names ON TOP so they are never covered by photo thumbnails
+          for (const pin of sheet.pins) {
+            const geo = pinGeometry.get(pin.id);
+            const { cx, cy, hex, mapLabel, fontSize, pillW, pillH, r, badgeTopY, badgeLeftX } = geo;
+            ctx.font = `bold ${fontSize}px sans-serif`;
+
+            if (mapLabel.isPill) {
               ctx.fillStyle = hex;
               ctx.beginPath();
               ctx.moveTo(cx, cy);
-              ctx.lineTo(cx - fontSize * 0.5, top + pillH - 1);
-              ctx.lineTo(cx + fontSize * 0.5, top + pillH - 1);
+              ctx.lineTo(cx - fontSize * 0.5, badgeTopY + pillH - 1);
+              ctx.lineTo(cx + fontSize * 0.5, badgeTopY + pillH - 1);
               ctx.closePath();
               ctx.fill();
 
               ctx.beginPath();
-              ctx.roundRect(left, top, pillW, pillH, pillH / 2);
+              ctx.roundRect(badgeLeftX, badgeTopY, pillW, pillH, pillH / 2);
               ctx.fill();
               ctx.strokeStyle = '#ffffff';
               ctx.lineWidth = 3;
@@ -2308,12 +2829,9 @@
               ctx.fillStyle = '#ffffff';
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(mapLabel.text, cx, top + pillH / 2);
+              ctx.fillText(mapLabel.text, cx, badgeTopY + pillH / 2);
             } else {
-              const r = Math.max(18, Math.round(Math.min(sheet.width, sheet.height) * 0.018));
               const centerY = cy - r * 1.25;
-              badgeTopY = centerY - r;
-
               ctx.fillStyle = hex;
               ctx.beginPath();
               ctx.arc(cx, centerY, r, 0, Math.PI * 2);
@@ -2327,86 +2845,15 @@
               ctx.textBaseline = 'middle';
               ctx.fillText(String(pin.number), cx, centerY);
             }
-
-            // Draw optional photo thumbnails directly above the pin badge on the map
-            const pinPhotos = pin.photos || [];
-            if (mapPhotoMode !== 'none' && pinPhotos.length > 0) {
-              const maxThumbs = mapPhotoMode === 'multi' ? 3 : 1;
-              const subset = pinPhotos.slice(0, maxThumbs);
-              const sizeRatio = mapPhotoMode === 'first' ? 0.135 : 0.095;
-              const thumbSize = Math.max(90, Math.round(Math.min(sheet.width, sheet.height) * sizeRatio));
-              const gap = 8;
-              const pad = 7;
-              const stripW = subset.length * thumbSize + (subset.length - 1) * gap + pad * 2;
-              const stripH = thumbSize + pad * 2;
-
-              // Keep thumbnail strip inside canvas bounds
-              let stripX = Math.max(8, Math.min(sheet.width - stripW - 8, cx - stripW / 2));
-              let stripY = badgeTopY - stripH - 10;
-              if (stripY < 8) {
-                stripY = Math.min(sheet.height - stripH - 8, cy + 12);
-              }
-
-              ctx.save();
-              ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-              ctx.shadowBlur = 12;
-              ctx.shadowOffsetY = 4;
-              ctx.fillStyle = '#ffffff';
-              ctx.beginPath();
-              ctx.roundRect(stripX, stripY, stripW, stripH, 12);
-              ctx.fill();
-              ctx.restore();
-
-              ctx.strokeStyle = hex;
-              ctx.lineWidth = 4;
-              ctx.beginPath();
-              ctx.roundRect(stripX, stripY, stripW, stripH, 12);
-              ctx.stroke();
-
-              for (let pIdx = 0; pIdx < subset.length; pIdx++) {
-                const pImg = await loadImg(subset[pIdx].dataUrl);
-                if (!pImg) continue;
-                const tx = stripX + pad + pIdx * (thumbSize + gap);
-                const ty = stripY + pad;
-
-                // Center-crop square thumbnail
-                const minSide = Math.min(pImg.width, pImg.height);
-                const sx = (pImg.width - minSide) / 2;
-                const sy = (pImg.height - minSide) / 2;
-
-                ctx.save();
-                ctx.beginPath();
-                ctx.roundRect(tx, ty, thumbSize, thumbSize, 8);
-                ctx.clip();
-                ctx.drawImage(pImg, sx, sy, minSide, minSide, tx, ty, thumbSize, thumbSize);
-                ctx.restore();
-              }
-
-              // Extra photo count indicator (+N) when more than 3 photos exist
-              if (mapPhotoMode === 'multi' && pinPhotos.length > 3) {
-                const badgeText = `+${pinPhotos.length - 3}`;
-                ctx.font = `bold ${Math.max(15, Math.round(thumbSize * 0.22))}px sans-serif`;
-                const bw = ctx.measureText(badgeText).width + 14;
-                const bh = 26;
-                ctx.fillStyle = '#0f172a';
-                ctx.beginPath();
-                ctx.roundRect(stripX + stripW - bw - 6, stripY + stripH - bh - 6, bw, bh, 999);
-                ctx.fill();
-                ctx.fillStyle = '#ffffff';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText(badgeText, stripX + stripW - bw / 2 - 6, stripY + stripH - bh / 2 - 6);
-              }
-            }
           }
 
-          const annotatedDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+          const annotatedDataUrl = canvas.toDataURL('image/jpeg', 0.96);
           const availW = pageW - margin * 2;
           const availH = 128;
           const ratio = Math.min(availW / sheet.width, availH / sheet.height);
           const drawW = sheet.width * ratio;
           const drawH = sheet.height * ratio;
-          doc.addImage(annotatedDataUrl, 'JPEG', margin + (availW - drawW) / 2, 26, drawW, drawH);
+          doc.addImage(annotatedDataUrl, 'JPEG', margin + (availW - drawW) / 2, 26, drawW, drawH, undefined, 'FAST');
 
           // Detail overview of pins below the map with large 2-column photos
           let cursorY = 26 + drawH + 10;
@@ -2436,7 +2883,7 @@
             if (pin.photos && pin.photos.length > 0) {
               let photoX = margin;
               const colGap = 6;
-              const thumbW = (availW - colGap) / 2; // 2 large photos per row (~88mm wide each)
+              const thumbW = (availW - colGap) / 2;
               const thumbH = Math.round(thumbW * 0.72);
               for (const photo of pin.photos) {
                 if (photoX + thumbW > pageW - margin + 1) {
@@ -2520,6 +2967,9 @@
         fitMapToViewport();
         renderPins();
       });
+      document.getElementById('btnRotateSheet').addEventListener('click', () => {
+        rotateActiveSheet90();
+      });
 
       // Pin detail drawer
       document.getElementById('btnCloseDrawer').addEventListener('click', closePinDrawer);
@@ -2552,6 +3002,7 @@
         scheduleAutoSave();
       });
 
+      // Take photo & choose from library
       document.getElementById('btnTakePhoto').addEventListener('click', () => {
         document.getElementById('cameraPhotoInput').click();
       });
@@ -2568,63 +3019,102 @@
         e.target.value = '';
       });
 
+      // Move pin
       document.getElementById('btnMovePin').addEventListener('click', () => {
+        if (!state.selectedPinId) return;
         document.getElementById('pinDetailDrawer').classList.add('hidden');
         setInteractionMode('move_pin');
       });
 
+      // Delete pin
       document.getElementById('btnDeletePin').addEventListener('click', async () => {
         const pin = getSelectedPin();
         const sheet = getActiveSheet();
         if (!pin || !sheet) return;
-        const ok = await showConfirm(
-          `Delete "${getPinDisplayName(pin)}"?`,
-          'This pin and all attached photos will be removed.'
-        );
+        const ok = await showConfirm('Delete pin?', `Do you want to delete "${getPinDisplayName(pin)}" and its photos?`);
         if (!ok) return;
         sheet.pins = sheet.pins.filter((p) => p.id !== pin.id);
         closePinDrawer();
+        renderPins();
         scheduleAutoSave();
         showToast('Pin deleted');
       });
 
-      // Overview modal
-      document.getElementById('btnOpenPinList').addEventListener('click', () => {
+      // Overview modal with live search
+      function renderPinListModal(query = '') {
         const sheet = getActiveSheet();
         const container = document.getElementById('pinListContainer');
         container.innerHTML = '';
 
         if (!sheet || sheet.pins.length === 0) {
           container.innerHTML = '<p style="color:var(--text-muted); text-align:center; padding:16px;">No pins placed on this sheet yet.</p>';
-        } else {
-          const sorted = [...sheet.pins].sort((a, b) => a.number - b.number);
-          sorted.forEach((pin) => {
-            const photoLen = (pin.photos || []).length;
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'pin-list-item';
-            item.innerHTML = `
-              <div class="pin-list-left">
-                <span class="pin-list-badge" style="background:${getColorHex(pin.color)};">${pin.number}</span>
-                <div style="min-width:0;">
-                  <div style="font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(getPinDisplayName(pin))}</div>
-                  <div style="font-size:12px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pin.notes || 'No notes')}</div>
-                </div>
-              </div>
-              <span style="font-size:12px; color:var(--text-muted); flex-shrink:0;">${photoLen} ${photoLen === 1 ? 'photo' : 'photos'}</span>
-            `;
-            item.addEventListener('click', () => {
-              document.getElementById('pinListModal').classList.add('hidden');
-              openPinDrawer(pin.id);
-            });
-            container.appendChild(item);
-          });
+          return;
         }
+
+        const q = query.trim().toLowerCase();
+        const sorted = [...sheet.pins].sort((a, b) => a.number - b.number);
+        const filtered = q
+          ? sorted.filter((pin) => {
+              const name = getPinDisplayName(pin).toLowerCase();
+              const notes = (pin.notes || '').toLowerCase();
+              const numStr = `#${pin.number}`;
+              return name.includes(q) || notes.includes(q) || numStr.includes(q) || String(pin.number) === q;
+            })
+          : sorted;
+
+        if (filtered.length === 0) {
+          container.innerHTML = `<p style="color:var(--text-muted); text-align:center; padding:16px;">No pins matching "${escapeHtml(query)}".</p>`;
+          return;
+        }
+
+        filtered.forEach((pin) => {
+          const photoLen = (pin.photos || []).length;
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'pin-list-item';
+          item.innerHTML = `
+            <div class="pin-list-left">
+              <span class="pin-list-badge" style="background:${getColorHex(pin.color)};">${pin.number}</span>
+              <div style="min-width:0;">
+                <div style="font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(getPinDisplayName(pin))}</div>
+                <div style="font-size:12px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pin.notes || 'No notes')}</div>
+              </div>
+            </div>
+            <span style="font-size:12px; color:var(--text-muted); flex-shrink:0;">${photoLen} ${photoLen === 1 ? 'photo' : 'photos'}</span>
+          `;
+          item.addEventListener('click', () => {
+            document.getElementById('pinListModal').classList.add('hidden');
+            focusOnPin(pin);
+            openPinDrawer(pin.id);
+          });
+          container.appendChild(item);
+        });
+      }
+
+      document.getElementById('btnOpenPinList').addEventListener('click', () => {
+        const searchInput = document.getElementById('pinSearchInput');
+        searchInput.value = '';
+        renderPinListModal('');
         document.getElementById('pinListModal').classList.remove('hidden');
+      });
+
+      document.getElementById('pinSearchInput').addEventListener('input', (e) => {
+        renderPinListModal(e.target.value);
       });
 
       document.getElementById('btnClosePinList').addEventListener('click', () => {
         document.getElementById('pinListModal').classList.add('hidden');
+      });
+
+      // Rename sheet modal listeners
+      document.getElementById('btnCloseRenameSheet').addEventListener('click', closeRenameSheetModal);
+      document.getElementById('btnCancelRenameSheet').addEventListener('click', closeRenameSheetModal);
+      document.getElementById('btnSaveRenameSheet').addEventListener('click', saveRenamedSheet);
+      document.getElementById('renameSheetInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveRenamedSheet();
+        }
       });
 
       // Export & Save modal
@@ -2678,6 +3168,13 @@
       // Lightbox
       document.getElementById('btnCloseLightbox').addEventListener('click', () => {
         document.getElementById('photoLightbox').classList.add('hidden');
+      });
+
+      // Dismiss cluster chooser when clicking anywhere else
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#clusterPopover') && !e.target.closest('.map-pin-marker')) {
+          closeClusterPopover();
+        }
       });
       document.getElementById('btnDownloadSinglePhoto').addEventListener('click', () => {
         const pin = getSelectedPin();

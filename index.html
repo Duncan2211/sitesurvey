@@ -2064,22 +2064,42 @@
               const page = await pdf.getPage(pageNum);
               const baseViewport = page.getViewport({ scale: 1.0 });
               const maxSide = Math.max(baseViewport.width, baseViewport.height);
-              // Render up to 5000px on longest side (or up to 4.5x scale) for razor-sharp CAD text & lines
-              const renderScale = Math.min(4.5, Math.max(3.0, 5000 / maxSide));
+              // Keep within iOS Safari / Home Screen WebApp canvas memory limits (~12 MP / max 3400px)
+              let renderScale = Math.min(3.2, Math.max(2.0, 3400 / maxSide));
+              let targetW = Math.round(baseViewport.width * renderScale);
+              let targetH = Math.round(baseViewport.height * renderScale);
+              const maxPixels = 11500000; // ~11.5 megapixels safe ceiling for iOS WebKit
+              if (targetW * targetH > maxPixels) {
+                const downFactor = Math.sqrt(maxPixels / (targetW * targetH));
+                renderScale *= downFactor;
+                targetW = Math.round(baseViewport.width * renderScale);
+                targetH = Math.round(baseViewport.height * renderScale);
+              }
+
               const viewport = page.getViewport({ scale: renderScale });
               const canvas = document.createElement('canvas');
-              canvas.width = Math.round(viewport.width);
-              canvas.height = Math.round(viewport.height);
+              canvas.width = targetW;
+              canvas.height = targetH;
               const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                throw new Error('Canvas memory limit reached on this device');
+              }
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
               ctx.imageSmoothingEnabled = true;
               ctx.imageSmoothingQuality = 'high';
               await page.render({ canvasContext: ctx, viewport }).promise;
+
+              const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+              if (!dataUrl || dataUrl === 'data:,' || dataUrl.length < 200) {
+                throw new Error('Rendered PDF image exceeded iOS canvas limits');
+              }
 
               const sheetName = pdf.numPages > 1 ? `${baseName} (p.${pageNum})` : baseName;
               const newSheet = {
                 id: generateId('sheet'),
                 name: sheetName,
-                imageDataUrl: canvas.toDataURL('image/png'),
+                imageDataUrl: dataUrl,
                 width: canvas.width,
                 height: canvas.height,
                 pins: []
@@ -2088,7 +2108,7 @@
               state.activeSheetId = newSheet.id;
             }
           } else if (file.type.startsWith('image/')) {
-            const compressed = await compressImageFile(file, 4800, 0.96, 'image/png');
+            const compressed = await compressImageFile(file, 3400, 0.94, 'image/jpeg');
             const newSheet = {
               id: generateId('sheet'),
               name: baseName,

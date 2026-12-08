@@ -2594,111 +2594,55 @@
 
           const minSheetDim = Math.min(sheet.width, sheet.height);
           const baseRatio = mapPhotoMode === 'multi' ? 0.08 : 0.115;
-          const photoPins = sheet.pins.filter((p) => (p.photos || []).length > 0);
-          const photoScaleByPinId = {};
-
-          if (mapPhotoMode !== 'none' && photoPins.length > 0) {
-            const rawThumb = Math.max(84, Math.round(minSheetDim * baseRatio));
-            const maxThumbsCount = mapPhotoMode === 'multi' ? 3 : 1;
-            const rawStripW = maxThumbsCount * rawThumb + (maxThumbsCount - 1) * 7 + 12;
-            const rawStripH = rawThumb + 12;
-
-            for (const pA of photoPins) {
-              const ax = (pA.xPct / 100) * sheet.width;
-              const ay = (pA.yPct / 100) * sheet.height;
-              let minNormDist = Infinity;
-
-              for (const pB of photoPins) {
-                if (pA.id === pB.id) continue;
-                const bx = (pB.xPct / 100) * sheet.width;
-                const by = (pB.yPct / 100) * sheet.height;
-                const nx = Math.abs(ax - bx) / (rawStripW * 1.15);
-                const ny = Math.abs(ay - by) / (rawStripH * 1.35);
-                const normDist = Math.hypot(nx, ny);
-                if (normDist < minNormDist) minNormDist = normDist;
-              }
-
-              photoScaleByPinId[pA.id] = minNormDist < 1.35
-                ? Math.max(0.38, Math.min(1, minNormDist / 1.35))
-                : 1;
-            }
-          }
 
           // First pass: calculate geometry of all pin markers and register their bounding boxes
-          const pinBoxes = [];
-          const photoBoxes = [];
           const pinGeometry = new Map();
+          const occupiedBoxes = [];
 
-          for (const pin of sheet.pins) {
+          sheet.pins.forEach((pin) => {
             const cx = (pin.xPct / 100) * sheet.width;
             const cy = (pin.yPct / 100) * sheet.height;
             const hex = getColorHex(pin.color);
             const mapLabel = getPinMapLabel(pin);
-            const fontSize = Math.max(18, Math.round(minSheetDim * 0.017));
 
-            ctx.font = `bold ${fontSize}px sans-serif`;
-            let badgeTopY = cy;
-            let badgeBottomY = cy;
-            let badgeLeftX = cx - fontSize;
-            let badgeRightX = cx + fontSize;
-            let pillW = 0;
-            let pillH = 0;
-            let r = 0;
-
+            let badgeTopY, badgeBottomY, badgeLeftX, badgeRightX;
             if (mapLabel.isPill) {
+              const fontSize = Math.max(18, Math.round(minSheetDim * 0.017));
+              ctx.font = `bold ${fontSize}px sans-serif`;
               const textW = ctx.measureText(mapLabel.text).width;
-              pillH = Math.round(fontSize * 2);
-              pillW = Math.max(pillH, Math.round(textW + fontSize * 1.5));
-              const top = cy - pillH * 1.3;
-              const left = cx - pillW / 2;
-              badgeTopY = top;
+              const pillH = Math.round(fontSize * 2.1);
+              const pillW = Math.max(pillH, Math.round(textW + fontSize * 1.7));
+              const pillCenterY = cy - pillH * 0.85;
+              badgeTopY = pillCenterY - pillH / 2;
               badgeBottomY = cy;
-              badgeLeftX = left;
-              badgeRightX = left + pillW;
+              badgeLeftX = cx - pillW / 2;
+              badgeRightX = cx + pillW / 2;
             } else {
-              r = Math.max(18, Math.round(minSheetDim * 0.018));
-              const centerY = cy - r * 1.25;
-              badgeTopY = centerY - r;
+              const pinRadius = Math.max(18, Math.round(minSheetDim * 0.018));
+              const circleCenterY = cy - pinRadius * 1.25;
+              badgeTopY = circleCenterY - pinRadius;
               badgeBottomY = cy;
-              badgeLeftX = cx - r;
-              badgeRightX = cx + r;
+              badgeLeftX = cx - pinRadius;
+              badgeRightX = cx + pinRadius;
             }
 
-            pinBoxes.push({
-              x: badgeLeftX - 8,
-              y: badgeTopY - 8,
-              w: (badgeRightX - badgeLeftX) + 16,
-              h: (badgeBottomY - badgeTopY) + 16
+            pinGeometry.set(pin.id, { cx, cy, hex, mapLabel, badgeTopY, badgeBottomY, badgeLeftX, badgeRightX });
+            occupiedBoxes.push({
+              x: badgeLeftX - 6,
+              y: badgeTopY - 6,
+              w: (badgeRightX - badgeLeftX) + 12,
+              h: (badgeBottomY - badgeTopY) + 12,
+              isBadge: true
             });
+          });
 
-            pinGeometry.set(pin.id, {
-              pin,
-              cx,
-              cy,
-              hex,
-              mapLabel,
-              fontSize,
-              pillW,
-              pillH,
-              r,
-              badgeTopY,
-              badgeBottomY,
-              badgeLeftX,
-              badgeRightX
-            });
-          }
-
-          const calcOverlap = (box, list) => {
-            let area = 0;
-            for (const other of list) {
-              const ix = Math.max(0, Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x));
-              const iy = Math.max(0, Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y));
-              area += ix * iy;
-            }
-            return area;
+          const calcOverlapArea = (a, b) => {
+            const ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+            const oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+            return ox * oy;
           };
 
-          // Second pass: place photo thumbnail strips in the clearest spot around each pin (drawn BEFORE pins so pin names stay on top)
+          // Second pass: place uniform photo preview cards around pins without overlapping badges or other photos
           for (const pin of sheet.pins) {
             const pinPhotos = pin.photos || [];
             if (mapPhotoMode === 'none' || pinPhotos.length === 0) continue;
@@ -2707,14 +2651,13 @@
             const { cx, hex, badgeTopY, badgeBottomY, badgeLeftX, badgeRightX } = geo;
             const maxThumbs = mapPhotoMode === 'multi' ? 3 : 1;
             const subset = pinPhotos.slice(0, maxThumbs);
-            const proximityScale = photoScaleByPinId[pin.id] || 1;
-            const rawThumbSize = Math.max(84, Math.round(minSheetDim * baseRatio));
-            const thumbSize = Math.max(30, Math.round(rawThumbSize * proximityScale));
-            const gap = Math.max(3, Math.round(7 * proximityScale));
-            const pad = Math.max(3, Math.round(6 * proximityScale));
+            // Use one uniform thumbnail size across all pins on the sheet
+            const thumbSize = Math.max(84, Math.round(minSheetDim * baseRatio));
+            const gap = 7;
+            const pad = 6;
             const stripW = subset.length * thumbSize + (subset.length - 1) * gap + pad * 2;
             const stripH = thumbSize + pad * 2;
-            const d1 = Math.max(12, Math.round(16 * proximityScale));
+            const d1 = 16;
             const d2 = d1 + Math.round(stripH * 0.75);
             const midY = (badgeTopY + badgeBottomY) / 2;
 
@@ -2726,48 +2669,53 @@
               { x: badgeRightX + d1, y: midY - stripH / 2 },
               { x: badgeLeftX - stripW - d1, y: midY - stripH / 2 },
               { x: cx - stripW / 2, y: badgeBottomY + d1 },
-              { x: badgeRightX + d1, y: badgeBottomY + d1 * 0.4 },
-              { x: badgeLeftX - stripW - d1, y: badgeBottomY + d1 * 0.4 },
+              { x: badgeRightX + d1, y: badgeBottomY - stripH * 0.25 },
+              { x: badgeLeftX - stripW - d1, y: badgeBottomY - stripH * 0.25 },
               { x: cx - stripW / 2, y: badgeTopY - stripH - d2 },
               { x: badgeRightX + d2, y: badgeTopY - stripH },
               { x: badgeLeftX - stripW - d2, y: badgeTopY - stripH },
               { x: badgeRightX + d2, y: midY - stripH / 2 },
               { x: badgeLeftX - stripW - d2, y: midY - stripH / 2 },
               { x: cx - stripW / 2, y: badgeBottomY + d2 },
-              { x: badgeRightX + d2, y: badgeBottomY + d2 },
-              { x: badgeLeftX - stripW - d2, y: badgeBottomY + d2 }
+              { x: badgeRightX + d2, y: badgeBottomY },
+              { x: badgeLeftX - stripW - d2, y: badgeBottomY }
             ];
 
-            let bestBox = null;
-            let bestScore = Infinity;
+            let bestRect = candidates[0];
+            let bestPenalty = Infinity;
 
-            for (let idx = 0; idx < candidates.length; idx++) {
-              const cand = candidates[idx];
-              const clampedX = Math.max(8, Math.min(sheet.width - stripW - 8, cand.x));
-              const clampedY = Math.max(8, Math.min(sheet.height - stripH - 8, cand.y));
-              const box = { x: clampedX, y: clampedY, w: stripW, h: stripH };
-              const pinOverlap = calcOverlap(box, pinBoxes);
-              const photoOverlap = calcOverlap(box, photoBoxes);
-              const shiftPenalty = (Math.abs(clampedX - cand.x) + Math.abs(clampedY - cand.y)) * 3;
-              // Strongly penalize overlapping any pin badge or another photo strip
-              const score = pinOverlap * 500 + photoOverlap * 200 + shiftPenalty + idx * 8;
+            for (const cand of candidates) {
+              const rx = Math.max(8, Math.min(sheet.width - stripW - 8, cand.x));
+              const ry = Math.max(8, Math.min(sheet.height - stripH - 8, cand.y));
+              const rect = { x: rx, y: ry, w: stripW, h: stripH };
 
-              if (score < bestScore) {
-                bestScore = score;
-                bestBox = box;
+              let penalty = 0;
+              for (const occ of occupiedBoxes) {
+                const overlap = calcOverlapArea(rect, occ);
+                if (overlap > 0) {
+                  penalty += occ.isBadge ? overlap * 12 : overlap * 4;
+                }
               }
-              if (pinOverlap === 0 && photoOverlap === 0 && shiftPenalty === 0) break;
+              const rectCx = rx + stripW / 2;
+              const rectCy = ry + stripH / 2;
+              penalty += Math.hypot(rectCx - cx, rectCy - midY) * 0.05;
+
+              if (penalty < bestPenalty) {
+                bestPenalty = penalty;
+                bestRect = rect;
+              }
             }
 
-            const stripX = bestBox.x;
-            const stripY = bestBox.y;
-            photoBoxes.push({ x: stripX - 4, y: stripY - 4, w: stripW + 8, h: stripH + 8 });
+            const stripX = bestRect.x;
+            const stripY = bestRect.y;
+            occupiedBoxes.push({ x: stripX - 4, y: stripY - 4, w: stripW + 8, h: stripH + 8, isBadge: false });
 
+            // Connector line from pin center to photo card edge
             const anchorX = Math.max(stripX, Math.min(stripX + stripW, cx));
             const anchorY = Math.max(stripY, Math.min(stripY + stripH, midY));
             ctx.save();
             ctx.strokeStyle = hex;
-            ctx.lineWidth = Math.max(2, Math.round(3 * proximityScale));
+            ctx.lineWidth = 3;
             ctx.beginPath();
             ctx.moveTo(cx, midY);
             ctx.lineTo(anchorX, anchorY);
@@ -2785,7 +2733,7 @@
             ctx.restore();
 
             ctx.strokeStyle = hex;
-            ctx.lineWidth = Math.max(2.5, Math.round(4 * proximityScale));
+            ctx.lineWidth = 4;
             ctx.beginPath();
             ctx.roundRect(stripX, stripY, stripW, stripH, 10);
             ctx.stroke();
@@ -2796,132 +2744,217 @@
               const tx = stripX + pad + pIdx * (thumbSize + gap);
               const ty = stripY + pad;
 
-              const minSide = Math.min(pImg.width, pImg.height);
-              const sx = (pImg.width - minSide) / 2;
-              const sy = (pImg.height - minSide) / 2;
+              const srcMin = Math.min(pImg.width, pImg.height);
+              const sx = (pImg.width - srcMin) / 2;
+              const sy = (pImg.height - srcMin) / 2;
 
               ctx.save();
               ctx.beginPath();
-              ctx.roundRect(tx, ty, thumbSize, thumbSize, 7);
+              ctx.roundRect(tx, ty, thumbSize, thumbSize, 6);
               ctx.clip();
-              ctx.drawImage(pImg, sx, sy, minSide, minSide, tx, ty, thumbSize, thumbSize);
+              ctx.drawImage(pImg, sx, sy, srcMin, srcMin, tx, ty, thumbSize, thumbSize);
               ctx.restore();
             }
 
-            if (mapPhotoMode === 'multi' && pinPhotos.length > 3) {
-              const badgeText = `+${pinPhotos.length - 3}`;
-              ctx.font = `bold ${Math.max(13, Math.round(thumbSize * 0.24))}px sans-serif`;
-              const bw = ctx.measureText(badgeText).width + 12;
-              const bh = Math.max(20, Math.round(thumbSize * 0.3));
-              ctx.fillStyle = '#0f172a';
+            if (pinPhotos.length > maxThumbs) {
+              const extraText = `+${pinPhotos.length - maxThumbs}`;
+              ctx.font = 'bold 18px sans-serif';
+              const badgeW = Math.max(36, ctx.measureText(extraText).width + 14);
+              const badgeH = 26;
+              const bx = stripX + stripW - badgeW - 6;
+              const by = stripY + stripH - badgeH - 6;
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
               ctx.beginPath();
-              ctx.roundRect(stripX + stripW - bw - 4, stripY + stripH - bh - 4, bw, bh, 999);
+              ctx.roundRect(bx, by, badgeW, badgeH, 13);
               ctx.fill();
               ctx.fillStyle = '#ffffff';
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(badgeText, stripX + stripW - bw / 2 - 4, stripY + stripH - bh / 2 - 4);
+              ctx.fillText(extraText, bx + badgeW / 2, by + badgeH / 2 + 1);
             }
           }
 
-          // Third pass: draw all pin badges/names ON TOP so they are never covered by photo thumbnails
+          // Third pass: draw all pin markers on top of photo cards so pin numbers/names are always visible
           for (const pin of sheet.pins) {
-            const geo = pinGeometry.get(pin.id);
-            const { cx, cy, hex, mapLabel, fontSize, pillW, pillH, r, badgeTopY, badgeLeftX } = geo;
-            ctx.font = `bold ${fontSize}px sans-serif`;
+            const { cx, cy, hex, mapLabel } = pinGeometry.get(pin.id);
+
+            ctx.save();
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+            ctx.shadowBlur = 10;
+            ctx.shadowOffsetY = 3;
 
             if (mapLabel.isPill) {
+              const fontSize = Math.max(18, Math.round(minSheetDim * 0.017));
+              ctx.font = `bold ${fontSize}px sans-serif`;
+              const textW = ctx.measureText(mapLabel.text).width;
+              const pillH = Math.round(fontSize * 2.1);
+              const pillW = Math.max(pillH, Math.round(textW + fontSize * 1.7));
+              const pillCenterY = cy - pillH * 0.85;
+              const pillLeft = cx - pillW / 2;
+              const pillTop = pillCenterY - pillH / 2;
+
               ctx.fillStyle = hex;
               ctx.beginPath();
               ctx.moveTo(cx, cy);
-              ctx.lineTo(cx - fontSize * 0.5, badgeTopY + pillH - 1);
-              ctx.lineTo(cx + fontSize * 0.5, badgeTopY + pillH - 1);
+              ctx.lineTo(cx - fontSize * 0.55, pillTop + pillH - 1);
+              ctx.lineTo(cx + fontSize * 0.55, pillTop + pillH - 1);
               ctx.closePath();
               ctx.fill();
 
               ctx.beginPath();
-              ctx.roundRect(badgeLeftX, badgeTopY, pillW, pillH, pillH / 2);
+              ctx.roundRect(pillLeft, pillTop, pillW, pillH, pillH / 2);
               ctx.fill();
+              ctx.restore();
+
               ctx.strokeStyle = '#ffffff';
-              ctx.lineWidth = 3;
+              ctx.lineWidth = Math.max(2.5, fontSize * 0.12);
+              ctx.beginPath();
+              ctx.roundRect(pillLeft, pillTop, pillW, pillH, pillH / 2);
               ctx.stroke();
 
               ctx.fillStyle = '#ffffff';
+              ctx.font = `bold ${fontSize}px sans-serif`;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(mapLabel.text, cx, badgeTopY + pillH / 2);
+              ctx.fillText(mapLabel.text, cx, pillCenterY + 1);
             } else {
-              const centerY = cy - r * 1.25;
+              const pinRadius = Math.max(18, Math.round(minSheetDim * 0.018));
+              const circleCenterY = cy - pinRadius * 1.25;
+
               ctx.fillStyle = hex;
               ctx.beginPath();
-              ctx.arc(cx, centerY, r, 0, Math.PI * 2);
+              ctx.moveTo(cx, cy);
+              ctx.lineTo(cx - pinRadius * 0.55, circleCenterY + pinRadius * 0.55);
+              ctx.lineTo(cx + pinRadius * 0.55, circleCenterY + pinRadius * 0.55);
+              ctx.closePath();
               ctx.fill();
+
+              ctx.beginPath();
+              ctx.arc(cx, circleCenterY, pinRadius, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+
               ctx.strokeStyle = '#ffffff';
-              ctx.lineWidth = 3;
+              ctx.lineWidth = Math.max(2.5, pinRadius * 0.14);
+              ctx.beginPath();
+              ctx.arc(cx, circleCenterY, pinRadius, 0, Math.PI * 2);
               ctx.stroke();
 
               ctx.fillStyle = '#ffffff';
+              ctx.font = `bold ${Math.round(pinRadius * 1.05)}px sans-serif`;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(String(pin.number), cx, centerY);
+              ctx.fillText(String(pin.number), cx, circleCenterY + 1);
             }
           }
 
-          const annotatedDataUrl = canvas.toDataURL('image/jpeg', 0.96);
-          const availW = pageW - margin * 2;
-          const availH = 128;
-          const ratio = Math.min(availW / sheet.width, availH / sheet.height);
+          // Fit map into upper half of PDF page
+          const maxMapW = pageW - margin * 2;
+          const maxMapH = 125;
+          const ratio = Math.min(maxMapW / sheet.width, maxMapH / sheet.height);
           const drawW = sheet.width * ratio;
           const drawH = sheet.height * ratio;
-          doc.addImage(annotatedDataUrl, 'JPEG', margin + (availW - drawW) / 2, 26, drawW, drawH, undefined, 'FAST');
+          const drawX = (pageW - drawW) / 2;
+          const drawY = 25;
 
-          // Detail overview of pins below the map with large 2-column photos
-          let cursorY = 26 + drawH + 10;
+          doc.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', drawX, drawY, drawW, drawH);
+
+          // Pin details below the floorplan
+          let cursorY = drawY + drawH + 10;
           const sortedPins = [...sheet.pins].sort((a, b) => a.number - b.number);
 
           for (const pin of sortedPins) {
-            if (cursorY > pageH - 75) {
+            if (cursorY > pageH - 42) {
               doc.addPage();
               cursorY = 18;
             }
 
+            const hex = getColorHex(pin.color);
+            const r = parseInt(hex.slice(1, 3), 16);
+            const g = parseInt(hex.slice(3, 5), 16);
+            const b = parseInt(hex.slice(5, 7), 16);
+
+            // Colored pin header bar
+            doc.setFillColor(241, 245, 249);
+            doc.roundedRect(margin, cursorY, pageW - margin * 2, 12, 2, 2, 'F');
+
+            doc.setFillColor(r, g, b);
+            doc.circle(margin + 6, cursorY + 6, 4.2, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.5);
+            doc.text(String(pin.number), margin + 6, cursorY + 7.2, { align: 'center' });
+
+            // Always start detail title with the pin ID number (e.g., "1: Main Patch Cabinet")
             doc.setTextColor(15, 23, 42);
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(12);
-            doc.text(`${getPinDisplayName(pin)} (#${pin.number})`, margin, cursorY);
-            cursorY += 5.5;
+            doc.setFontSize(10.5);
+            const rawTitle = (pin.title || '').trim();
+            const headingText = rawTitle && rawTitle !== `Point #${pin.number}`
+              ? `${pin.number}: ${rawTitle}`
+              : `${pin.number}: Point #${pin.number}`;
+            doc.text(headingText, margin + 14, cursorY + 7.8);
 
-            if (pin.notes) {
+            cursorY += 15;
+
+            if (pin.notes && pin.notes.trim()) {
               doc.setFont('helvetica', 'normal');
-              doc.setFontSize(10);
-              doc.setTextColor(71, 85, 105);
-              const lines = doc.splitTextToSize(pin.notes, availW);
+              doc.setFontSize(9.5);
+              doc.setTextColor(51, 65, 85);
+              const lines = doc.splitTextToSize(pin.notes.trim(), pageW - margin * 2);
               doc.text(lines, margin, cursorY);
-              cursorY += lines.length * 4.8 + 3;
+              cursorY += lines.length * 4.5 + 3;
             }
 
-            if (pin.photos && pin.photos.length > 0) {
-              let photoX = margin;
-              const colGap = 6;
-              const thumbW = (availW - colGap) / 2;
-              const thumbH = Math.round(thumbW * 0.72);
-              for (const photo of pin.photos) {
-                if (photoX + thumbW > pageW - margin + 1) {
-                  photoX = margin;
-                  cursorY += thumbH + 6;
+            // Preserve each photo's exact aspect ratio without stretching (supports both portrait & landscape)
+            const photos = pin.photos || [];
+            if (photos.length > 0) {
+              const cols = 2;
+              const gap = 6;
+              const maxPhotoW = (pageW - margin * 2 - gap * (cols - 1)) / cols;
+              const maxRowPhotoH = 92; // generous height ceiling while preserving true aspect ratio
+
+              for (let i = 0; i < photos.length; i += cols) {
+                const rowItems = [];
+                let rowHeight = 0;
+
+                for (let c = 0; c < cols; c++) {
+                  const photo = photos[i + c];
+                  if (!photo) continue;
+                  const pImg = await loadImg(photo.dataUrl);
+                  if (!pImg || !pImg.width || !pImg.height) continue;
+
+                  const aspect = pImg.width / pImg.height;
+                  let drawW = maxPhotoW;
+                  let drawH = drawW / aspect;
+
+                  if (drawH > maxRowPhotoH) {
+                    drawH = maxRowPhotoH;
+                    drawW = drawH * aspect;
+                  }
+
+                  rowHeight = Math.max(rowHeight, drawH);
+                  rowItems.push({ photo, drawW, drawH });
                 }
-                if (cursorY + thumbH > pageH - 14) {
+
+                if (rowItems.length === 0) continue;
+
+                if (cursorY + rowHeight + 4 > pageH - margin) {
                   doc.addPage();
                   cursorY = 18;
-                  photoX = margin;
                 }
-                doc.addImage(photo.dataUrl, 'JPEG', photoX, cursorY, thumbW, thumbH);
-                photoX += thumbW + colGap;
+
+                rowItems.forEach((item, colIdx) => {
+                  const slotX = margin + colIdx * (maxPhotoW + gap);
+                  const imgX = slotX + (maxPhotoW - item.drawW) / 2;
+                  doc.addImage(item.photo.dataUrl, 'JPEG', imgX, cursorY, item.drawW, item.drawH);
+                });
+
+                cursorY += rowHeight + 6;
               }
-              cursorY += thumbH + 10;
-            } else {
-              cursorY += 5;
             }
+
+            cursorY += 4;
           }
         }
 
@@ -2936,19 +2969,79 @@
       }
     }
 
-    // Bind event listeners
-    function initEvents() {
+    // Pin list overview modal with search
+    function openPinListModal() {
+      const sheet = getActiveSheet();
+      if (!sheet) return;
+      const searchInput = document.getElementById('pinSearchInput');
+      if (searchInput) searchInput.value = '';
+      renderFilteredPinList('');
+      document.getElementById('pinListModal').classList.remove('hidden');
+    }
+
+    function renderFilteredPinList(query) {
+      const sheet = getActiveSheet();
+      if (!sheet) return;
+      const container = document.getElementById('pinListContainer');
+      container.innerHTML = '';
+      const q = (query || '').trim().toLowerCase();
+
+      const sorted = [...sheet.pins].sort((a, b) => a.number - b.number);
+      const filtered = q
+        ? sorted.filter((pin) => {
+            const name = getPinDisplayName(pin).toLowerCase();
+            const notes = (pin.notes || '').toLowerCase();
+            const numStr = `#${pin.number}`;
+            return name.includes(q) || notes.includes(q) || numStr.includes(q) || String(pin.number) === q;
+          })
+        : sorted;
+
+      if (sorted.length === 0) {
+        container.innerHTML = '<p style="color:var(--text-muted); font-size:14px;">No pins placed on this floorplan yet.</p>';
+      } else if (filtered.length === 0) {
+        container.innerHTML = '<p style="color:var(--text-muted); font-size:14px;">No matching pins found.</p>';
+      } else {
+        filtered.forEach((pin) => {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'pin-list-item';
+          const photoCount = (pin.photos || []).length;
+          item.innerHTML = `
+            <div class="pin-list-left">
+              <span class="pin-list-badge" style="background:${getColorHex(pin.color)};">${pin.number}</span>
+              <div style="min-width:0;">
+                <div style="font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                  ${escapeHtml(getPinDisplayName(pin))}
+                </div>
+                <div style="font-size:12px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                  ${escapeHtml(pin.notes || 'No notes')}
+                </div>
+              </div>
+            </div>
+            <span style="font-size:12px; font-weight:700; color:var(--text-muted); flex-shrink:0;">
+              ${photoCount} ${photoCount === 1 ? 'photo' : 'photos'}
+            </span>
+          `;
+          item.addEventListener('click', () => {
+            document.getElementById('pinListModal').classList.add('hidden');
+            openPinDrawer(pin.id);
+            focusOnPin(pin);
+          });
+          container.appendChild(item);
+        });
+      }
+    }
+
+    // Bind all button events
+    function bindEvents() {
       document.getElementById('projectTitleInput').addEventListener('input', (e) => {
         state.projectTitle = e.target.value;
         scheduleAutoSave();
       });
 
-      document.getElementById('btnAddSheet').addEventListener('click', () => {
-        document.getElementById('sheetFileInput').click();
-      });
-      document.getElementById('btnEmptyUpload').addEventListener('click', () => {
-        document.getElementById('sheetFileInput').click();
-      });
+      const triggerSheetUpload = () => document.getElementById('sheetFileInput').click();
+      document.getElementById('btnAddSheet').addEventListener('click', triggerSheetUpload);
+      document.getElementById('btnEmptyUpload').addEventListener('click', triggerSheetUpload);
       document.getElementById('sheetFileInput').addEventListener('change', (e) => {
         handleSheetFilesUpload(e.target.files);
         e.target.value = '';
@@ -2958,7 +3051,7 @@
 
       document.getElementById('btnPlacePinMode').addEventListener('click', () => {
         closePinDrawer();
-        setInteractionMode(state.interactionMode === 'place_pin' ? 'view' : 'place_pin');
+        setInteractionMode('place_pin');
       });
 
       document.getElementById('btnToggleMapPhotos').addEventListener('click', () => {
@@ -2974,7 +3067,7 @@
         setInteractionMode('view');
       });
 
-      // Zoom controls
+      // Zoom & Rotate buttons
       document.getElementById('btnZoomIn').addEventListener('click', () => {
         const vp = document.getElementById('viewportArea');
         zoomAtPoint(vp.clientWidth / 2, vp.clientHeight / 2, 1.3);
@@ -2983,15 +3076,10 @@
         const vp = document.getElementById('viewportArea');
         zoomAtPoint(vp.clientWidth / 2, vp.clientHeight / 2, 0.77);
       });
-      document.getElementById('btnZoomReset').addEventListener('click', () => {
-        fitMapToViewport();
-        renderPins();
-      });
-      document.getElementById('btnRotateSheet').addEventListener('click', () => {
-        rotateActiveSheet90();
-      });
+      document.getElementById('btnZoomReset').addEventListener('click', fitMapToViewport);
+      document.getElementById('btnRotateSheet').addEventListener('click', rotateActiveSheet90);
 
-      // Pin detail drawer
+      // Pin drawer inputs
       document.getElementById('btnCloseDrawer').addEventListener('click', closePinDrawer);
 
       document.getElementById('pinTitleInput').addEventListener('input', (e) => {
@@ -3022,7 +3110,7 @@
         scheduleAutoSave();
       });
 
-      // Take photo & choose from library
+      // Camera & photo library
       document.getElementById('btnTakePhoto').addEventListener('click', () => {
         document.getElementById('cameraPhotoInput').click();
       });
@@ -3039,19 +3127,20 @@
         e.target.value = '';
       });
 
-      // Move pin
+      // Move & delete pin
       document.getElementById('btnMovePin').addEventListener('click', () => {
-        if (!state.selectedPinId) return;
-        document.getElementById('pinDetailDrawer').classList.add('hidden');
         setInteractionMode('move_pin');
+        showToast('Tap the new spot on the floorplan');
       });
 
-      // Delete pin
       document.getElementById('btnDeletePin').addEventListener('click', async () => {
         const pin = getSelectedPin();
         const sheet = getActiveSheet();
         if (!pin || !sheet) return;
-        const ok = await showConfirm('Delete pin?', `Do you want to delete "${getPinDisplayName(pin)}" and its photos?`);
+        const ok = await showConfirm(
+          `Delete "${getPinDisplayName(pin)}"?`,
+          'This pin and all attached photos will be removed.'
+        );
         if (!ok) return;
         sheet.pins = sheet.pins.filter((p) => p.id !== pin.id);
         closePinDrawer();
@@ -3060,73 +3149,16 @@
         showToast('Pin deleted');
       });
 
-      // Overview modal with live search
-      function renderPinListModal(query = '') {
-        const sheet = getActiveSheet();
-        const container = document.getElementById('pinListContainer');
-        container.innerHTML = '';
-
-        if (!sheet || sheet.pins.length === 0) {
-          container.innerHTML = '<p style="color:var(--text-muted); text-align:center; padding:16px;">No pins placed on this sheet yet.</p>';
-          return;
-        }
-
-        const q = query.trim().toLowerCase();
-        const sorted = [...sheet.pins].sort((a, b) => a.number - b.number);
-        const filtered = q
-          ? sorted.filter((pin) => {
-              const name = getPinDisplayName(pin).toLowerCase();
-              const notes = (pin.notes || '').toLowerCase();
-              const numStr = `#${pin.number}`;
-              return name.includes(q) || notes.includes(q) || numStr.includes(q) || String(pin.number) === q;
-            })
-          : sorted;
-
-        if (filtered.length === 0) {
-          container.innerHTML = `<p style="color:var(--text-muted); text-align:center; padding:16px;">No pins matching "${escapeHtml(query)}".</p>`;
-          return;
-        }
-
-        filtered.forEach((pin) => {
-          const photoLen = (pin.photos || []).length;
-          const item = document.createElement('button');
-          item.type = 'button';
-          item.className = 'pin-list-item';
-          item.innerHTML = `
-            <div class="pin-list-left">
-              <span class="pin-list-badge" style="background:${getColorHex(pin.color)};">${pin.number}</span>
-              <div style="min-width:0;">
-                <div style="font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(getPinDisplayName(pin))}</div>
-                <div style="font-size:12px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pin.notes || 'No notes')}</div>
-              </div>
-            </div>
-            <span style="font-size:12px; color:var(--text-muted); flex-shrink:0;">${photoLen} ${photoLen === 1 ? 'photo' : 'photos'}</span>
-          `;
-          item.addEventListener('click', () => {
-            document.getElementById('pinListModal').classList.add('hidden');
-            focusOnPin(pin);
-            openPinDrawer(pin.id);
-          });
-          container.appendChild(item);
-        });
-      }
-
-      document.getElementById('btnOpenPinList').addEventListener('click', () => {
-        const searchInput = document.getElementById('pinSearchInput');
-        searchInput.value = '';
-        renderPinListModal('');
-        document.getElementById('pinListModal').classList.remove('hidden');
-      });
-
-      document.getElementById('pinSearchInput').addEventListener('input', (e) => {
-        renderPinListModal(e.target.value);
-      });
-
+      // Pin list modal & search
+      document.getElementById('btnOpenPinList').addEventListener('click', openPinListModal);
       document.getElementById('btnClosePinList').addEventListener('click', () => {
         document.getElementById('pinListModal').classList.add('hidden');
       });
+      document.getElementById('pinSearchInput').addEventListener('input', (e) => {
+        renderFilteredPinList(e.target.value);
+      });
 
-      // Rename sheet modal listeners
+      // Rename sheet modal
       document.getElementById('btnCloseRenameSheet').addEventListener('click', closeRenameSheetModal);
       document.getElementById('btnCancelRenameSheet').addEventListener('click', closeRenameSheetModal);
       document.getElementById('btnSaveRenameSheet').addEventListener('click', saveRenamedSheet);
@@ -3137,39 +3169,41 @@
         }
       });
 
-      // Export & Save modal
+      // Export / Save modal
       document.getElementById('btnOpenExportModal').addEventListener('click', () => {
         document.getElementById('exportModal').classList.remove('hidden');
       });
       document.getElementById('btnCloseExportModal').addEventListener('click', () => {
         document.getElementById('exportModal').classList.add('hidden');
       });
-
       document.getElementById('btnExportPdf').addEventListener('click', () => {
         document.getElementById('exportModal').classList.add('hidden');
         exportPdfReport();
       });
-
       document.getElementById('btnExportZip').addEventListener('click', () => {
         document.getElementById('exportModal').classList.add('hidden');
         exportProjectZip();
       });
 
+      const triggerZipImport = () => document.getElementById('zipFileInput').click();
       document.getElementById('btnImportZip').addEventListener('click', () => {
         document.getElementById('exportModal').classList.add('hidden');
-        document.getElementById('zipFileInput').click();
+        triggerZipImport();
       });
-      document.getElementById('btnEmptyImportZip').addEventListener('click', () => {
-        document.getElementById('zipFileInput').click();
-      });
+      document.getElementById('btnEmptyImportZip').addEventListener('click', triggerZipImport);
       document.getElementById('zipFileInput').addEventListener('change', (e) => {
-        if (e.target.files[0]) importProjectZip(e.target.files[0]);
+        if (e.target.files && e.target.files[0]) {
+          importProjectZip(e.target.files[0]);
+        }
         e.target.value = '';
       });
 
       document.getElementById('btnResetProject').addEventListener('click', async () => {
         document.getElementById('exportModal').classList.add('hidden');
-        const ok = await showConfirm('Start new empty project?', 'All current floorplans and pins will be cleared.');
+        const ok = await showConfirm(
+          'Start new project?',
+          'All unsaved floorplans and photos will be cleared. Save a .ZIP backup first if needed.'
+        );
         if (!ok) return;
         state = {
           projectTitle: 'New Site Survey',
@@ -3189,35 +3223,49 @@
       document.getElementById('btnCloseLightbox').addEventListener('click', () => {
         document.getElementById('photoLightbox').classList.add('hidden');
       });
+      document.getElementById('btnDownloadSinglePhoto').addEventListener('click', () => {
+        const pin = getSelectedPin();
+        if (!pin) return;
+        const photo = pin.photos.find((p) => p.id === state.lightboxPhotoId);
+        if (!photo) return;
+        const a = document.createElement('a');
+        a.href = photo.dataUrl;
+        const safePin = getPinDisplayName(pin).replace(/[^a-zA-Z0-9_-]/g, '_');
+        a.download = `Pin_${pin.number}_${safePin}.jpg`;
+        a.click();
+      });
 
-      // Dismiss cluster chooser when clicking anywhere else
+      // Dismiss cluster popover when tapping anywhere outside
       document.addEventListener('click', (e) => {
         if (!e.target.closest('#clusterPopover') && !e.target.closest('.map-pin-marker')) {
           closeClusterPopover();
         }
       });
-      document.getElementById('btnDownloadSinglePhoto').addEventListener('click', () => {
-        const pin = getSelectedPin();
-        if (!pin) return;
-        const photo = (pin.photos || []).find((p) => p.id === state.lightboxPhotoId);
-        if (!photo) return;
-        const a = document.createElement('a');
-        a.href = photo.dataUrl;
-        const safeName = getPinDisplayName(pin).replace(/[^a-zA-Z0-9_-]/g, '_');
-        a.download = `${safeName}.jpg`;
-        a.click();
+
+      window.addEventListener('resize', () => {
+        if (getActiveSheet()) fitMapToViewport();
       });
     }
 
-    // Initialize
+    // App startup
     window.addEventListener('DOMContentLoaded', async () => {
-      initEvents();
       setupViewportGestures();
+      bindEvents();
+
       const saved = await loadFromIndexedDB();
       if (saved && Array.isArray(saved.sheets) && saved.sheets.length > 0) {
-        state = saved;
+        state = {
+          ...state,
+          ...saved,
+          selectedPinId: null,
+          interactionMode: 'view',
+          mapPhotoDisplay: saved.mapPhotoDisplay || 'off'
+        };
+        renderAll(true);
+        showToast('Previous survey restored');
+      } else {
+        renderAll(true);
       }
-      renderAll(true);
     });
   </script>
 </body>
